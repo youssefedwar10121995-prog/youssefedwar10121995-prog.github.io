@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://youssefedwar10121995-prog.github.io/captionmate/sitemap.xml
