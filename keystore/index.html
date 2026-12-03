@@ -1,0 +1,79 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فك تشفير المفتاح</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;padding:18px;background:#fcfbf9;color:#1c1b19;line-height:1.6}h1{font-size:22px;margin:0 0 10px}.ok{background:#e6f4ea;padding:12px;border-radius:10px;font-size:15px}label{display:block;margin:14px 0 6px;font-weight:600}textarea,input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #b9b2a6;border-radius:10px;background:#fff}textarea{font-family:monospace;font-size:13px}button,a.b{display:block;width:100%;box-sizing:border-box;margin-top:16px;padding:14px;font-size:17px;font-weight:700;border:0;border-radius:12px;background:#1c1b19;color:#fff;text-align:center;text-decoration:none}#err{margin-top:14px;padding:12px;border-radius:10px;background:#fde8e6;color:#8a1f14;display:none}#res{display:none}</style></head><body>
+<h1>فك تشفير المفتاح على موبايلك</h1>
+<div class="ok">الفك بيتم بالكامل داخل متصفح موبايلك. النص وكلمة السر والمفتاح الناتج مش بيترفعوا ولا بيتخزنوا ولا بيتسجلوا. الصفحة دي مفيهاش أي اتصال بالإنترنت.</div>
+<label for="t">النص المشفّر (Base64) من ملف "المفتاح"</label><textarea id="t" dir="ltr" rows="4" autocomplete="off" spellcheck="false"></textarea>
+<label for="p">كلمة السر</label><input id="p" type="password" dir="ltr" autocomplete="off">
+<button id="go" type="button">فك التشفير</button><div id="err" role="alert"></div>
+<div id="res"><p id="info"></p><a id="dl" class="b" download="keystore.jks" href="#">تنزيل keystore.jks</a></div>
+<script>
+// Pure decryption logic. No network, no storage, no logging.
+                                                                                                                                  
+
+class DecryptError extends Error {
+    code          ;
+    constructor(code          ) { super(code); this.code = code; }
+}
+
+const MESSAGES                           = {
+    EMPTY_INPUT: 'الصق نص الملف المشفّر في الخانة الأولى.',
+    NO_PASSWORD: 'اكتب كلمة السر.',
+    NOT_BASE64: 'النص المدخل ليس Base64 صالحًا. تأكد إنك نسخت محتوى ملف "المفتاح" كامل بدون أي إضافات.',
+    NO_HEADER: 'النص اتفك كـ Base64 لكنه مش ملف OpenSSL مشفّر (مفيش ترويسة Salted__). غالبًا ده مش المحتوى الصح.',
+    BAD_LENGTH: 'الملف المشفّر ناقص أو تالف (الطول غير صحيح). تأكد إنك نسخت النص كامل.',
+    WRONG_PASSWORD: 'كلمة السر غلط (أو الملف تالف). جرّب تاني.',
+    NO_CRYPTO: 'المتصفح ده مش بيدعم التشفير المطلوب. افتح الرابط في Chrome.',
+};
+
+const ITERATIONS = 600000;
+
+function base64ToBytes(input        )             {
+    const clean = input.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    if (clean.length === 0) throw new DecryptError('EMPTY_INPUT');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) throw new DecryptError('NOT_BASE64');
+    const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
+    let bin        ;
+    try { bin = atob(padded); } catch { throw new DecryptError('NOT_BASE64'); }
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+}
+
+const MAGIC = [83, 97, 108, 116, 101, 100, 95, 95]; // "Salted__"
+
+function looksLikeKeystore(b            )          {
+    if (b.length < 4) return false;
+    const jks = b[0] === 0xfe && b[1] === 0xed && b[2] === 0xfe && b[3] === 0xed;
+    const jceks = b[0] === 0xce && b[1] === 0xce && b[2] === 0xce && b[3] === 0xce;
+    const p12 = b[0] === 0x30;
+    return jks || jceks || p12;
+}
+
+async function decryptOpenSsl(base64Text        , password        , subtle               )                      {
+    const s = subtle ?? (globalThis.crypto && globalThis.crypto.subtle);
+    if (!s) throw new DecryptError('NO_CRYPTO');
+    if (!password) throw new DecryptError('NO_PASSWORD');
+    const data = base64ToBytes(base64Text);
+    if (data.length < 16 || !MAGIC.every((v, i) => data[i] === v)) throw new DecryptError('NO_HEADER');
+    const salt = data.slice(8, 16);
+    const ct = data.slice(16);
+    if (ct.length === 0 || ct.length % 16 !== 0) throw new DecryptError('BAD_LENGTH');
+    const baseKey = await s.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITERATIONS }, baseKey, 384));
+    const key = await s.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
+    const iv = bits.slice(32, 48);
+    let plain            ;
+    try {
+        plain = new Uint8Array(await s.decrypt({ name: 'AES-CBC', iv }, key, ct)); // strips PKCS#7 padding, throws on bad padding
+    } catch { throw new DecryptError('WRONG_PASSWORD'); }
+    if (!looksLikeKeystore(plain)) throw new DecryptError('WRONG_PASSWORD');
+    return plain;
+}
+
+var $=function(i){return document.getElementById(i)};var cur="";
+$("go").onclick=async function(){$("err").style.display="none";$("res").style.display="none";if(cur){URL.revokeObjectURL(cur);cur=""}
+$("go").disabled=true;$("go").textContent="جارٍ فك التشفير...";await new Promise(function(r){setTimeout(r,30)});
+try{var out=await decryptOpenSsl($("t").value,$("p").value);cur=URL.createObjectURL(new Blob([out],{type:"application/octet-stream"}));$("dl").href=cur;$("info").textContent="تم بنجاح. حجم الملف "+out.length+" بايت.";$("res").style.display="block";$("p").value=""}
+catch(e){$("err").textContent=(e instanceof DecryptError)?MESSAGES[e.code]:"حصل خطأ غير متوقع.";$("err").style.display="block"}
+$("go").disabled=false;$("go").textContent="فك التشفير"};
+</script></body></html>
