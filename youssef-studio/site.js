@@ -107,7 +107,7 @@ function initBuy(photoFromPage){
   var url=safePayhip(links[photo.id]);
   var wrap=el('div');
   if(url){
-   wrap.appendChild(el('a',{class:'btn',style:'display:block',href:url,target:'_blank',rel:'noopener noreferrer',text:'Buy this photo on Payhip'}));
+   wrap.appendChild(el('a',{class:'btn',style:'display:block',href:url,target:'_blank',rel:'noopener noreferrer',text:'License this photo on Payhip'}));
    wrap.appendChild(el('p',{style:'font-size:.9rem;color:var(--muted);margin-top:10px',text:'You choose your licence and complete the purchase on Payhip, a separate service that handles payment and delivery of the file. Nothing is bought or delivered on this website.'}));
   }else{
    wrap.appendChild(el('button',{type:'button',class:'btn',style:'display:block;width:100%',disabled:'disabled','aria-disabled':'true',text:'Buy button coming soon'}));
