@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /youssef-studio/admin/
+Disallow: /youssef-studio/photo/item/
+
+Sitemap: https://youssefedwar10121995-prog.github.io/youssef-studio/sitemap.xml
