@@ -413,7 +413,13 @@ function videoView() {
     <div class="rs-muted">الهوك: ${esc(p.hook)}</div>
     <div class="rs-hr"></div>
     <div class="rs-row" style="margin-bottom:10px">
-      <button class="rs-btn" data-act="genall" ${S.busy ? 'disabled' : ''}>ولّد صور كل المشاهد (مجاني)</button>
+      <button class="rs-btn2" data-act="openflow">افتح Flow واعمل الصور (الطريقة المضمونة)</button>
+    </div>
+    <div class="rs-row" style="margin-bottom:10px">
+      <button class="rs-btn" data-act="genall" ${S.busy ? 'disabled' : ''}>${(() => { const miss = p.scenes.filter((x) => !(x.mediaKind && x.mediaKind !== 'none' && x.mediaBlob)).length; return miss && miss < p.scenes.length ? ('كمّل الصور الناقصة (' + miss + ' من ' + p.scenes.length + ')') : 'توليد تلقائي تجريبي لكل المشاهد'; })()}</button>
+    </div>
+    <div class="rs-muted" style="margin-bottom:10px">التوليد التلقائي مجاني بس مش مضمون — سيرفر مجاني بيسمح بطلب واحد في المرة، فممكن مشهد أو أكتر يفشل. للمشاهد المهمة: انسخ البرومبت واعملها في Flow، وبعدها استوردها هنا.</div>
+    <div class="rs-row" style="margin-bottom:10px">
     </div>
     <div class="rs-row" style="margin-bottom:10px">
       <label class="rs-btn2" style="text-align:center">استورد صور كل المشاهد مرة واحدة
@@ -527,21 +533,37 @@ function shotSize(p) {
   return fm.h >= fm.w ? { w: 768, h: 1344 } : { w: 1344, h: 768 };
 }
 
-async function genOne(sc, p) {
+async function genOne(sc, p, attempt) {
   const { w, h } = shotSize(p);
-  const prompt = shotPrompt(sc, p).replace(/\s+/g, ' ').slice(0, 1000);
-  const seed = Math.floor(Math.random() * 900000) + 1;
+  const prompt = shotPrompt(sc, p).replace(/\s+/g, ' ').slice(0, 900);
+  const seed = (Date.now() + (attempt || 0) * 7919) % 1000000;
   const url = IMG_BASE + encodeURIComponent(prompt) + '?width=' + w + '&height=' + h + '&model=flux&nologo=true&seed=' + seed;
   let r;
-  try { r = await fetch(url); } catch (e) { throw new Error('مفيش اتصال بمولّد الصور. اتأكد من النت وجرّب تاني.'); }
-  if (!r.ok) throw new Error('مولّد الصور مش راضي يرد دلوقتي (' + r.status + '). جرّب تاني بعد شوية.');
+  try { r = await fetch(url); } catch (e) { const err = new Error('net'); err.status = 0; throw err; }
+  if (!r.ok) { const err = new Error('status ' + r.status); err.status = r.status; throw err; }
   const b = await r.blob();
-  if (!/^image\//.test(b.type) || b.size < 4000) throw new Error('الصورة رجعت فاضية. جرّب توليدها تاني.');
+  if (!/^image\//.test(b.type) || b.size < 4000) { const err = new Error('blank'); err.blank = true; throw err; }
   return b;
 }
 
+// One shot, several attempts with a growing wait. The free endpoint allows about one request at a time.
+async function genShotWithRetry(sc, p, tries) {
+  const delays = [1800, 4500, 9000];
+  let lastErr = null;
+  for (let k = 0; k < tries; k++) {
+    try { return await genOne(sc, p, k); }
+    catch (e) {
+      lastErr = e;
+      const retryable = !e.status || e.status === 429 || e.status === 408 || e.status >= 500 || e.blank;
+      if (!retryable || k === tries - 1) break;
+      await new Promise((r) => setTimeout(r, delays[Math.min(k, delays.length - 1)]));
+    }
+  }
+  throw lastErr || new Error('failed');
+}
+
 async function genFor(sc, p) {
-  const b = await genOne(sc, p);
+  const b = await genShotWithRetry(sc, p, 3);
   sc.mediaKind = 'image'; sc.mediaBlob = b; sc.mediaUrl = URL.createObjectURL(b);
   await putBlob(p.id + ':m:' + sc.i, b);
 }
@@ -550,18 +572,20 @@ async function genAll(p) {
   const list = p.scenes.filter((sc) => !(sc.mediaKind && sc.mediaKind !== 'none' && sc.mediaBlob));
   if (!list.length) { setStatus('كل المشاهد عندها صور. استخدم «ولّد تاني» على المشهد اللي عايز تغيّره.', 'warn'); return; }
   S.busy = 'img'; render();
-  let done = 0; let failed = 0;
+  let done = 0; let failed = 0; let n = 0;
   for (const sc of list) {
-    setStatus('بيولّد صورة المشهد ' + (sc.i + 1) + ' (' + (done + 1) + ' من ' + list.length + ')... ممكن تاخد نص دقيقة للصورة.', '');
-    S.progress = done / list.length; paintProgress();
-    try { await genFor(sc, p); done++; } catch (e) { failed++; }
+    n++;
+    setStatus('بيولّد الصور... ' + done + ' من ' + list.length + ' خلصوا، بيعمل المشهد ' + (sc.i + 1) + ' دلوقتي.', '');
+    S.progress = (n - 1) / list.length; paintProgress();
+    try { const b = await genShotWithRetry(sc, p, 3); sc.mediaKind = 'image'; sc.mediaBlob = b; sc.mediaUrl = URL.createObjectURL(b); await putBlob(p.id + ':m:' + sc.i, b); done++; }
+    catch (e) { failed++; }
     saveProject(); render();
-    await new Promise((r) => setTimeout(r, 1200));
+    if (n < list.length) await new Promise((r) => setTimeout(r, 2200));
   }
   S.busy = ''; S.progress = 1; paintProgress(); render();
-  if (done && !failed) setStatus('خلصت. اتولدت ' + done + ' صورة. راجعها، وولّد تاني اللي مش عاجبك.', 'ok');
-  else if (done && failed) setStatus('اتولدت ' + done + ' صورة و' + failed + ' فشلت. دوس «ولّد تاني» على اللي فشل.', 'warn');
-  else setStatus('مولّد الصور مش راضي يرد دلوقتي. جرّب تاني بعد شوية، أو استخدم برومبت Flow.', 'err');
+  if (done && !failed) setStatus('خلصت. ' + done + ' صورة اتولدت. راجعها، وولّد تاني اللي مش عاجبك.', 'ok');
+  else if (done && failed) setStatus('اتولدت ' + done + ' صورة و' + failed + ' لسه ناقصة. دوس «كمّل الصور الناقصة» وهيحاول فيهم تاني، أو استخدم برومبت Flow للمشاهد المهمة.', 'warn');
+  else setStatus('مولّد الصور مش قادر يخدم دلوقتي. جرّب «كمّل الصور الناقصة» بعد شوية، أو استخدم برومبت Flow — دي الطريقة المضمونة.', 'err');
 }
 
 async function ensureLibrary(force) {
@@ -858,6 +882,7 @@ document.addEventListener('click', async (ev) => {
     try { await navigator.clipboard.writeText(text); setStatus('البرومبت اتنسخ. الزقه في Flow أو AI Studio.', 'ok'); } catch (e) { setStatus('انسخه بإيدك من الخانة.', 'warn'); }
     return;
   }
+  if (act === 'openflow') { window.open('https://labs.google/flow', '_blank'); return; }
   if (act === 'studio') { window.open('https://aistudio.google.com/apikey', '_blank'); return; }
   if (act === 'genimg') {
     const sc = S.project.scenes[i];
@@ -1074,7 +1099,8 @@ document.addEventListener('change', async (ev) => {
       n++;
     }
     saveProject(); render();
-    setStatus(n ? ('اتحطت ' + n + ' صورة على ' + n + ' مشهد. راجع الترتيب وعدّل اللي عايزه.') : 'كل المشاهد عندها صور بالفعل — امسح صورة الأول لو عايز تبدلها.', n ? 'ok' : 'warn');
+    const map = p.scenes.filter((x) => x.mediaKind === 'image' && x.mediaBlob).map((x) => (x.i + 1)).join('، ');
+    setStatus(n ? ('اتحطت ' + n + ' صورة. المشاهد اللي عندها صور دلوقتي: ' + map + '. راجعها فوق، ولو الترتيب غلط ارفع صورة المشهد لوحده تاني.') : 'كل المشاهد عندها صور بالفعل — امسح صورة الأول لو عايز تبدلها.', n ? 'ok' : 'warn');
     return;
   }
   const mf = ev.target.closest('[data-act="musicfile"]');
