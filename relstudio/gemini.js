@@ -260,9 +260,9 @@ export async function verifyScript({ key, scenes, topicType }) {
 }
 
 // ---------- speech ----------
-export async function synthesize({ key, text, voice, style, model }) {
+export async function synthesize({ key, text, voice, style, model, strict }) {
   const styles = style ? [style] : [];
-  const order = [model || TTS_MODELS[0], ...TTS_MODELS.filter((m) => m !== (model || TTS_MODELS[0]))];
+  const order = strict && model ? [model] : [model || TTS_MODELS[0], ...TTS_MODELS.filter((m) => m !== (model || TTS_MODELS[0]))];
   let last = null;
   // Newer Interactions API first.
   for (const m of order) {

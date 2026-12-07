@@ -89,6 +89,23 @@ function drawCover(ctx, el, W, H, zoom, panX, panY) {
   ctx.drawImage(el, dx, dy, dw, dh);
 }
 
+function easeInOut(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+
+// Real Ken Burns: every shot gets its own direction, eased, scaled by the chosen intensity.
+export function motionPlan(i, local, dur, level) {
+  const inten = level === 'strong' ? 1.7 : level === 'calm' ? 0.55 : 1;
+  const kb = 0.12 * inten;
+  const p = Math.min(1, local / Math.max(0.8, dur));
+  const e = easeInOut(p);
+  const dir = ((i % 4) + 4) % 4;
+  let zoom = 1; let panX = 0; let panY = 0;
+  if (dir === 0) zoom = 1 + kb * e;
+  else if (dir === 1) zoom = 1 + kb * (1 - e);
+  else if (dir === 2) { zoom = 1 + kb * 0.6; panX = (0.5 - e) * 0.22 * inten; }
+  else { zoom = 1 + kb * 0.6; panX = (e - 0.5) * 0.2 * inten; panY = (e - 0.5) * 0.1 * inten; }
+  return { zoom, panX, panY };
+}
+
 function procedural(ctx, W, H, t, look) {
   const g = ctx.createLinearGradient(0, 0, W, H);
   if (look.grade === 'night') { g.addColorStop(0, '#050b18'); g.addColorStop(1, '#0d1a2e'); }
@@ -164,24 +181,59 @@ function wrap(ctx, text, maxW) {
   return lines;
 }
 
+function drawKaraoke(ctx, W, H, text, cfg, alpha, yBase, size, weight, stroke, active) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
+  ctx.font = weight + ' ' + size + 'px "Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif';
+  const space = ctx.measureText(' ').width;
+  const widths = words.map((w) => ctx.measureText(w).width);
+  const total = widths.reduce((a, b) => a + b, 0) + space * (words.length - 1);
+  const maxW = W * 0.86;
+  const scale = total > maxW ? maxW / total : 1;
+  ctx.translate(W / 2, yBase);
+  ctx.scale(scale, scale);
+  let x = total / 2;
+  for (let i = 0; i < words.length; i++) {
+    const w = widths[i];
+    const cx = x - w / 2;
+    if (stroke) { ctx.lineWidth = stroke; ctx.strokeStyle = 'rgba(0,0,0,0.72)'; ctx.lineJoin = 'round'; ctx.strokeText(words[i], cx, 0); }
+    ctx.fillStyle = i === active ? (cfg.highlight || '#ffd166') : (cfg.color || '#ffffff');
+    ctx.fillText(words[i], cx, 0);
+    x -= w + space;
+  }
+  ctx.restore();
+}
+
 function drawCaption(ctx, W, H, text, cfg, alpha, yBase, opts) {
   if (!text || alpha <= 0) return;
+  const o = opts || {};
+  const anim = cfg.anim || 'fade';
   const size = Math.round(H * (cfg.size || 0.040));
+  const weight = cfg.weight === 'normal' ? '600' : '800';
+  const stroke = cfg.stroke === false ? 0 : size * 0.22;
+  const tIn = o.tIn == null ? 1 : Math.max(0, Math.min(1, o.tIn));
+  if (anim === 'karaoke') { drawKaraoke(ctx, W, H, text, cfg, alpha, yBase, size, weight, stroke, o.wordIdx || 0); return; }
+  let body = text;
+  if (anim === 'type') body = text.slice(0, Math.max(1, Math.ceil(text.length * Math.min(1, tIn * 1.8))));
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.direction = dirOf(text);
-  ctx.font = '700 ' + size + 'px "Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif';
-  const maxW = W * 0.86;
-  const lines = wrap(ctx, text, maxW);
+  ctx.direction = dirOf(body);
+  ctx.font = weight + ' ' + size + 'px "Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif';
+  let y = yBase;
+  if (anim === 'slide') y += (1 - tIn) * size * 1.8;
+  if (anim === 'pop') { const sc = 0.84 + 0.16 * Math.min(1, tIn * 1.5); ctx.translate(W / 2, y); ctx.scale(sc, sc); ctx.translate(-W / 2, -y); }
+  const lines = wrap(ctx, body, W * 0.86);
   const lh = size * 1.34;
-  let y = yBase - (lines.length - 1) * lh / 2;
+  let yy = y - (lines.length - 1) * lh / 2;
   for (const line of lines) {
-    ctx.lineWidth = size * 0.22; ctx.strokeStyle = 'rgba(0,0,0,0.72)'; ctx.lineJoin = 'round';
-    ctx.strokeText(line, W / 2, y);
+    if (stroke) { ctx.lineWidth = stroke; ctx.strokeStyle = 'rgba(0,0,0,0.72)'; ctx.lineJoin = 'round'; ctx.strokeText(line, W / 2, yy); }
     ctx.fillStyle = cfg.color || '#ffffff';
-    ctx.fillText(line, W / 2, y);
-    y += lh;
+    ctx.fillText(line, W / 2, yy);
+    yy += lh;
   }
   ctx.restore();
 }
@@ -325,17 +377,18 @@ export async function renderVideo(o) {
       }
 
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-      const kb = look.kenBurns || 0;
       const useProc = look.forceProcedural || m.kind === 'none';
-      const zoom = 1 + kb * Math.min(1, local / Math.max(0.5, dur));
-      const pan = kb ? Math.sin(local * 0.3) * 0.06 : 0;
+      const mp = motionPlan(i, local, dur, look.motionLevel);
       if (useProc) {
+        ctx.save();
+        ctx.translate(W / 2, H / 2); ctx.scale(mp.zoom, mp.zoom); ctx.translate(-W / 2, -H / 2);
         procedural(ctx, W, H, t, look);
+        ctx.restore();
       } else if (m.kind === 'video') {
         if (m.el.ended) { try { m.el.currentTime = 0; m.el.play(); } catch (e) {} }
-        drawCover(ctx, m.el, W, H, 1, 0, 0);
+        drawCover(ctx, m.el, W, H, mp.zoom, mp.panX, mp.panY);
       } else if (m.kind === 'image') {
-        drawCover(ctx, m.el, W, H, zoom, pan, 0);
+        drawCover(ctx, m.el, W, H, mp.zoom, mp.panX, mp.panY);
       }
       grade(ctx, W, H, look);
       drawCrosses(ctx, W, H, t, look);
@@ -343,7 +396,7 @@ export async function renderVideo(o) {
       // transition from the previous scene
       const transLen = look.transitionLen || (look.transition === 'slide' ? 0.30 : 0.45);
       if (local < transLen && i > 0) {
-        const p = local / transLen;
+        const p = easeInOut(local / transLen);
         ctx.save();
         ctx.globalAlpha = 1 - p;
         if (look.transition === 'slide') ctx.translate(-W * p * 0.35, 0);
@@ -382,8 +435,16 @@ export async function renderVideo(o) {
         }
         const alpha = Math.min(1, inChunk / 0.16) * (idx === scene.chunks.length - 1 ? 1 : Math.min(1, (share - inChunk) / 0.12));
         const pos = textCfg.pos === 'top' ? 0.30 : textCfg.pos === 'middle' ? 0.52 : 0.80;
-        const y = H * pos + (look.textAnim === 'rise' ? (1 - Math.min(1, inChunk / 0.25)) * H * 0.02 : 0);
-        drawCaption(ctx, W, H, shown, { size: textCfg.size, color: textCfg.color }, alpha, y);
+        const y = H * pos;
+        let widx = 0;
+        if (textCfg.anim === 'karaoke') {
+          const words = (c.text || '').split(/\s+/).filter(Boolean);
+          const wTotal = words.reduce((a, w) => a + w.length, 0) || 1;
+          let a3 = 0;
+          for (let k = 0; k < words.length; k++) { const sh = (words[k].length / wTotal) * share; if (inChunk < a3 + sh) { widx = k; break; } a3 += sh; widx = Math.min(words.length - 1, k); }
+          shown = c.text;
+        }
+        drawCaption(ctx, W, H, shown, { size: textCfg.size, color: textCfg.color, anim: textCfg.anim, weight: textCfg.weight, stroke: textCfg.stroke }, alpha, y, { tIn: inChunk / 0.28, wordIdx: widx });
         if (textCfg.translation && c.translation) {
           ctx.save();
           ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

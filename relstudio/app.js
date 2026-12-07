@@ -41,7 +41,10 @@ function newProject() {
     tone: '',
     method: 'code',
     rhythm: 'medium',
-    text: { mode: 'word', size: 0.040, pos: 'bottom', color: '#ffffff', translation: 'en' },
+    text: { mode: 'word', size: 0.040, pos: 'bottom', color: '#ffffff', translation: 'en', anim: 'pop', weight: 'bold', stroke: true, highlight: '#ffd166' },
+    motion: 'medium',
+    voiceModel: '',
+    voiceLock: '',
     music: { mode: 'none', volume: 0.16 },
     review: null,
     scenes: [],
@@ -184,9 +187,9 @@ function rhythmOf(id) { return RHYTHMS.find((r) => r.id === id) || RHYTHMS[1]; }
 function lookFor(p) {
   const st = styleOf(p.styleId);
   const rh = rhythmOf(p.rhythm);
-  const look = { ...st.look, kenBurns: st.look.kenBurns ? Math.max(st.look.kenBurns, rh.kb) : 0, transitionLen: rh.trans };
+  const look = { ...st.look, kenBurns: st.look.kenBurns ? Math.max(st.look.kenBurns, rh.kb) : 0, transitionLen: rh.trans, motionLevel: p.motion || 'medium' };
   if (p.method === 'code' || p.method === 'text') look.forceProcedural = true;
-  if (p.method === 'text') look.kenBurns = 0;
+  if (p.method === 'text') look.kenBurns = 0.06;
   return look;
 }
 function dialectForLang(lang) {
@@ -253,38 +256,45 @@ async function doAudio() {
   const p = S.project;
   if (!p.scenes.length) return;
   if (!activeKey()) { setStatus('ضيف مفتاح جوجل الأول.', 'err'); return; }
+  if (p.voiceLock && p.voiceLock !== p.voice) { p.voiceModel = ''; }
+  p.voiceLock = p.voice;
   S.busy = 'audio'; render();
+  const total = p.scenes.length;
   let done = 0;
-  for (const s of p.scenes) {
-    setStatus('بيسجل الصوت ' + (done + 1) + ' من ' + p.scenes.length + '...', '');
-    S.progress = done / p.scenes.length; paintProgress();
-    let attempt = 0;
-    for (;;) {
-      try {
+  for (let pass = 1; pass <= 2; pass++) {
+    done = 0;
+    let failed = null;
+    try {
+      for (const s of p.scenes) {
+        setStatus('بيسجل الصوت ' + (done + 1) + ' من ' + total + '...', '');
+        S.progress = done / total; paintProgress();
         const style = s.isPrayer ? 'tender, calm, sincere prayer voice, slow' : 'natural storyteller, warm, clear Arabic delivery';
-        const r = await withKeys('tts', (key) => G.synthesize({ key, text: s.narration, voice: p.voice, style }));
+        const r = await withKeys('tts', (key) => G.synthesize({ key, text: s.narration, voice: p.voice, style, model: p.voiceModel || undefined, strict: !!p.voiceModel }));
         s.audioBlob = r.blob; s.hasAudio = true; s.audioModel = r.model;
+        if (!p.voiceModel) { p.voiceModel = r.model; saveProject(); }
         await putBlob(p.id + ':a:' + s.i, r.blob);
         bumpUsage('tts');
         done++;
-        break;
-      } catch (e) {
-        const msg = G.friendly(e);
-        const quota = isQuota(e);
-        if (quota && attempt < 2) {
-          attempt++;
-          setStatus('الحصة مزدحمة، هستنى ٣٠ ثانية وأكمل (' + attempt + '/2)...', 'warn');
-          await new Promise((r) => setTimeout(r, 30000));
-          continue;
-        }
-        setStatus('وقف عند المشهد ' + (s.i + 1) + ': ' + msg, 'err');
-        S.busy = ''; render(); return;
       }
+    } catch (e) { failed = e; }
+    if (!failed) {
+      S.progress = 1; paintProgress(); saveProject(); S.busy = ''; render();
+      setStatus('الصوت جاهز لكل المشاهد بنفس الصوت.', 'ok');
+      return;
     }
+    const modelLevel = failed && (failed.code === 'busy' || failed.code === 'all_models' || failed.code === 'empty_audio');
+    if (modelLevel && pass === 1) {
+      p.voiceModel = '';
+      for (const s of p.scenes) { s.audioBlob = null; s.hasAudio = false; s.audioModel = ''; }
+      setStatus('موديل الصوت اللي بدأنا بيه مش راضي يكمل، فهعيد تسجيل كل المشاهد من الأول بنفس الصوت الجديد — مش هخلط صوتين في فيديو واحد.', 'warn');
+      saveProject(); render();
+      await new Promise((r) => setTimeout(r, 1500));
+      continue;
+    }
+    S.busy = ''; render();
+    setStatus('وقف عند المشهد ' + (done + 1) + ': ' + G.friendly(failed), 'err');
+    return;
   }
-  S.progress = 1; paintProgress();
-  saveProject(); S.busy = ''; render();
-  setStatus('الصوت جاهز لكل المشاهد.', 'ok');
 }
 
 function paintProgress() {
@@ -293,7 +303,8 @@ function paintProgress() {
 
 async function doRender() {
   const p = S.project;
-  if (!p.scenes.length || !p.scenes.every((s) => s.audioBlob)) { setStatus('لازم الصوت يخلص الأول.', 'err'); return; }
+  if (!p.scenes.length) { setStatus('اكتب السكربت الأول.', 'err'); return; }
+  const missing = p.scenes.filter((s) => !s.audioBlob).length;
   if (!p.scenes.length) return;
   S.busy = 'render'; p.results = []; render();
   const cv = $('#rs-canvas');
@@ -303,7 +314,7 @@ async function doRender() {
   const textCfg = { ...p.text, translation: p.text.translation !== 'none' ? p.text.translation : '' };
   const list = selectedExports(p);
   const scenes = p.scenes.map((s) => ({
-    audioBlob: s.audioBlob, onscreen: s.onscreen, chunks: s.chunks,
+    audioBlob: s.audioBlob || silentWav(Math.max(2, (s.narration || '').split(/\s+/).length / 2.4)), onscreen: s.onscreen, chunks: s.chunks,
     media: s.mediaKind && s.mediaKind !== 'none' ? { kind: s.mediaKind, url: s.mediaUrl } : { kind: 'none' },
   }));
   try {
@@ -320,7 +331,7 @@ async function doRender() {
       render();
     }
     S.busy = ''; render();
-    setStatus('خلصت ' + list.length + ' مقاس.', 'ok');
+    setStatus('خلصت ' + list.length + ' مقاس.' + (missing ? ' ملاحظة: ' + missing + ' مشهد كان من غير صوت، فطلع ساكت.' : ''), 'ok');
   } catch (e) {
     S.busy = ''; render(); setStatus('التسجيل وقف: ' + (e.message || e), 'err');
   }
@@ -395,11 +406,24 @@ function videoView() {
   ${p.scenes.length ? `
   <div class="rs-card">
     <h2>٣. السكربت (${p.scenes.length} مشهد)</h2>
+    <label class="rs-lbl">حركة المشاهد</label>
+    <div class="rs-grid">
+      ${[['calm', 'هادئ', 'زوم خفيف وانتقالات ناعمة'], ['medium', 'متوسط', 'زوم وحركة واضحة'], ['strong', 'قوي', 'حركة كبيرة وتغيير اتجاه كل مشهد']].map(([id, ar, d]) => `<button class="rs-opt" data-act="motion" data-id="${id}" aria-pressed="${(p.motion || 'medium') === id}"><b>${ar}</b><span>${d}</span></button>`).join('')}
+    </div>
     <div class="rs-muted">الهوك: ${esc(p.hook)}</div>
     <div class="rs-hr"></div>
+    <div class="rs-row" style="margin-bottom:10px">
+      <button class="rs-btn" data-act="genall" ${S.busy ? 'disabled' : ''}>ولّد صور كل المشاهد (مجاني)</button>
+    </div>
+    <div class="rs-row" style="margin-bottom:10px">
+      <label class="rs-btn2" style="text-align:center">استورد صور كل المشاهد مرة واحدة
+        <input type="file" accept="image/*" multiple data-act="importall" style="display:none">
+      </label>
+    </div>
+    <div class="rs-muted" style="margin-bottom:10px">اختار صور المشاهد بالترتيب: أول صورة للمشهد ١، والتانية للمشهد ٢، وهكذا. الصور اللي مش هتتحط هتفضل زي ما هي.</div>
     ${p.scenes.map((s) => `
       <div class="rs-scene">
-        <header><span>مشهد ${s.i + 1}${s.isPrayer ? ' — دعاء' : ''}</span><span class="rs-pill">${s.hasAudio ? 'صوت ✓' : 'من غير صوت'}</span></header>
+        <header><span>مشهد ${s.i + 1}${s.isPrayer ? ' — دعاء' : ''}</span><span>${s.mediaKind === 'video' ? '<span class="rs-pill rs-ok">فيديو ✓</span>' : s.mediaKind === 'image' ? '<span class="rs-pill rs-ok">صورة ✓</span>' : '<span class="rs-pill rs-warn">فاضي</span>'}<span class="rs-pill">${s.hasAudio ? 'صوت ✓' : 'من غير صوت'}</span></span></header>
         <label class="rs-lbl">الكلام</label>
         <textarea data-bind="narration" data-i="${s.i}">${esc(s.narration)}</textarea>
         <label class="rs-lbl">نص على الشاشة</label>
@@ -415,6 +439,7 @@ function videoView() {
             <input type="file" accept="video/*,image/*" data-act="media" data-i="${s.i}" style="display:none">
           </label>
           <button class="rs-btn2" data-act="nomedia" data-i="${s.i}" aria-pressed="${s.mediaKind === 'none'}">خلفية متحركة بدون صورة</button>
+          <button class="rs-btn2" data-act="genimg" data-i="${s.i}">${s.mediaKind && s.mediaKind !== 'none' ? 'ولّد تاني' : 'ولّد صورة'}</button>
         </div>
         <div class="rs-muted">${s.mediaKind && s.mediaKind !== 'none' ? (s.mediaKind === 'video' ? 'فيديو متحمّل ✓' : 'صورة متحمّلة ✓') : 'لسه مفيش مشهد — هيتعمل بخلفية متحركة'}</div>
       </div>`).join('')}
@@ -466,11 +491,77 @@ function videoView() {
   `;
 }
 
+function shotPrompt(sc, p) {
+  const bible = (p.style_bible || '').trim();
+  const line = (sc.narration || '').trim();
+  const base = (sc.prompt || '').trim();
+  const parts = ['SCENE ' + (sc.i + 1) + ' — what is happening: ' + (line || '(narration)')];
+  if (bible) parts.push('Same character and world in every shot (do not change): ' + bible);
+  if (base) parts.push(base);
+  parts.push('Vertical 9:16 cinematic still, consistent with the other shots, no text, no letters, no logo, no watermark.');
+  return parts.join('\n\n');
+}
+
 function sampleText() {
   const p = S.project;
   const c = (p.scenes[0] && p.scenes[0].chunks && p.scenes[0].chunks[0] && p.scenes[0].chunks[0].text) || '';
   if (c) return c;
   return p.lang && p.lang.indexOf('ar') === 0 ? 'أهلاً بيك. ده صوتي في الفيديو، قولي رأيك.' : 'Hi, this is how I will sound in your video.';
+}
+
+function silentWav(seconds) {
+  const sr = 24000; const n = Math.max(1, Math.floor(sr * Math.max(1, seconds)));
+  const buf = new ArrayBuffer(44 + n * 2); const v = new DataView(buf);
+  const w = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+const IMG_BASE = 'https://image.pollinations.ai/prompt/';
+
+function shotSize(p) {
+  const fm = EXPORTS.find((e) => e.id === (p.exports || [])[0]) || EXPORTS[0];
+  return fm.h >= fm.w ? { w: 768, h: 1344 } : { w: 1344, h: 768 };
+}
+
+async function genOne(sc, p) {
+  const { w, h } = shotSize(p);
+  const prompt = shotPrompt(sc, p).replace(/\s+/g, ' ').slice(0, 1000);
+  const seed = Math.floor(Math.random() * 900000) + 1;
+  const url = IMG_BASE + encodeURIComponent(prompt) + '?width=' + w + '&height=' + h + '&model=flux&nologo=true&seed=' + seed;
+  let r;
+  try { r = await fetch(url); } catch (e) { throw new Error('مفيش اتصال بمولّد الصور. اتأكد من النت وجرّب تاني.'); }
+  if (!r.ok) throw new Error('مولّد الصور مش راضي يرد دلوقتي (' + r.status + '). جرّب تاني بعد شوية.');
+  const b = await r.blob();
+  if (!/^image\//.test(b.type) || b.size < 4000) throw new Error('الصورة رجعت فاضية. جرّب توليدها تاني.');
+  return b;
+}
+
+async function genFor(sc, p) {
+  const b = await genOne(sc, p);
+  sc.mediaKind = 'image'; sc.mediaBlob = b; sc.mediaUrl = URL.createObjectURL(b);
+  await putBlob(p.id + ':m:' + sc.i, b);
+}
+
+async function genAll(p) {
+  const list = p.scenes.filter((sc) => !(sc.mediaKind && sc.mediaKind !== 'none' && sc.mediaBlob));
+  if (!list.length) { setStatus('كل المشاهد عندها صور. استخدم «ولّد تاني» على المشهد اللي عايز تغيّره.', 'warn'); return; }
+  S.busy = 'img'; render();
+  let done = 0; let failed = 0;
+  for (const sc of list) {
+    setStatus('بيولّد صورة المشهد ' + (sc.i + 1) + ' (' + (done + 1) + ' من ' + list.length + ')... ممكن تاخد نص دقيقة للصورة.', '');
+    S.progress = done / list.length; paintProgress();
+    try { await genFor(sc, p); done++; } catch (e) { failed++; }
+    saveProject(); render();
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+  S.busy = ''; S.progress = 1; paintProgress(); render();
+  if (done && !failed) setStatus('خلصت. اتولدت ' + done + ' صورة. راجعها، وولّد تاني اللي مش عاجبك.', 'ok');
+  else if (done && failed) setStatus('اتولدت ' + done + ' صورة و' + failed + ' فشلت. دوس «ولّد تاني» على اللي فشل.', 'warn');
+  else setStatus('مولّد الصور مش راضي يرد دلوقتي. جرّب تاني بعد شوية، أو استخدم برومبت Flow.', 'err');
 }
 
 async function ensureLibrary(force) {
@@ -562,6 +653,22 @@ function textView() {
       <div><label class="rs-lbl">الترجمة</label>
         <select data-bind="text.translation">${TRANSLATIONS_FULL.map((x) => `<option value="${x.id}" ${t.translation === x.id ? 'selected' : ''}>${x.ar}</option>`).join('')}</select></div>
     </div>
+    <label class="rs-lbl">حركة الكلام</label>
+    <div class="rs-grid">
+      ${[['pop', 'نبضة', 'الكلمة تظهر بتكبير خفيف'], ['karaoke', 'كاريوكي', 'الكلمة اللي بتتقال بتتلون'], ['slide', 'انزلاق', 'الكلام يطلع من تحت'], ['fade', 'ظهور ناعم', 'بدون حركة، ظهور هادي'], ['type', 'كتابة', 'الكلام يتكتب حرف حرف']].map(([id, ar, d]) => `<button class="rs-opt" data-act="tanim" data-id="${id}" aria-pressed="${(t.anim || 'pop') === id}"><b>${ar}</b><span>${d}</span></button>`).join('')}
+    </div>
+    <div class="rs-row" style="margin-top:10px">
+      <div><label class="rs-lbl">لون الكلام</label>
+        <div class="rs-row" style="gap:6px">
+          ${['#ffffff', '#ffd166', '#ffe9b0', '#8ee6c8', '#ff9aa2', '#c9d6ff'].map((c) => `<button class="rs-swatch" data-act="tcolor" data-id="${c}" style="background:${c}" aria-pressed="${(t.color || '#ffffff') === c}" aria-label="لون"></button>`).join('')}
+        </div></div>
+      <div><label class="rs-lbl">شكل الخط</label>
+        <button class="rs-btn2" data-act="tweight" aria-pressed="${t.weight !== 'normal'}">${t.weight === 'normal' ? 'رفيع' : 'عريض'}</button></div>
+      <div><label class="rs-lbl">حدود سودا</label>
+        <button class="rs-btn2" data-act="tstroke" aria-pressed="${t.stroke !== false}">${t.stroke === false ? 'مقفول' : 'مفتوح'}</button></div>
+    </div>
+    <label class="rs-lbl">معاينة</label>
+    <canvas id="rs-tprev" style="width:100%;max-width:320px;border-radius:12px;background:#0b0f14;border:1px solid #2a2f36"></canvas>
     <div class="rs-note">لو غيّرت الترجمة، أعد كتابة السكربت عشان الترجمة تتولد مع المقاطع.</div>
   </div>`;
 }
@@ -593,6 +700,10 @@ function settingsView() {
   <div class="rs-card">
     <h2>مفتاح جوجل (Gemini)</h2>
     <div class="rs-muted">المفتاح بيتخزن على تليفونك بس، ومش بيتبعت لأي حد غير جوجل. اعمله من Google AI Studio.</div>
+    ${keys().length ? '' : `<div class="rs-note" style="border-color:#3a3320;background:#1c1810">
+      مفيش مفتاح محفوظ لسه. المفتاح مجاني وبياخد دقيقة: افتح صفحة مفاتيح جوجل، سجّل دخول، اضغط Create API key، وانسخه والصقه هنا. من غير مفتاح تقدر تفتح مشروع، تستورد صورك، وتعدّل المشاهد والكلام، وتصدّر الفيديو — بس السكربت والصوت محتاجين المفتاح.
+      <div class="rs-row" style="margin-top:8px"><button class="rs-btn2" data-act="studio">افتح صفحة المفتاح المجاني</button></div>
+    </div>`}
     <label class="rs-lbl">الصق مفتاحك هنا</label>
     <input data-bind="onekey" placeholder="AIza..." autocomplete="off">
     <div class="rs-row" style="margin-top:10px">
@@ -637,6 +748,46 @@ function settingsView() {
   </div>`;
 }
 
+function drawTextPreview() {
+  const cv = $('#rs-tprev');
+  if (!cv) return;
+  const W = 320; const H = 480;
+  cv.width = W * 2; cv.height = H * 2;
+  const ctx = cv.getContext('2d');
+  const t = S.project.text;
+  const g = ctx.createLinearGradient(0, 0, cv.width, cv.height);
+  g.addColorStop(0, '#141c26'); g.addColorStop(1, '#243140');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, cv.width, cv.height);
+  const size = Math.round(cv.height * (t.size || 0.04));
+  const weight = t.weight === 'normal' ? '600' : '800';
+  const stroke = t.stroke === false ? 0 : size * 0.22;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
+  ctx.font = weight + ' ' + size + 'px "Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif';
+  const y = cv.height * (t.pos === 'top' ? 0.30 : t.pos === 'middle' ? 0.52 : 0.80);
+  const words = ['هل الكتاب', 'المقدس', 'اتغير؟'];
+  const space = ctx.measureText(' ').width;
+  const widths = words.map((w) => ctx.measureText(w).width);
+  const total = widths.reduce((a, b) => a + b, 0) + space * (words.length - 1);
+  let x = cv.width / 2 + total / 2;
+  for (let k = 0; k < words.length; k++) {
+    const cx = x - widths[k] / 2;
+    if (stroke) { ctx.lineWidth = stroke; ctx.strokeStyle = 'rgba(0,0,0,0.72)'; ctx.lineJoin = 'round'; ctx.strokeText(words[k], cx, y); }
+    ctx.fillStyle = (t.anim === 'karaoke' && k === 1) ? (t.highlight || '#ffd166') : (t.color || '#ffffff');
+    ctx.fillText(words[k], cx, y);
+    x -= widths[k] + space;
+  }
+  const trY = y + size * 0.95;
+  ctx.direction = 'ltr';
+  ctx.font = '600 ' + Math.round(size * 0.55) + 'px "Segoe UI",Tahoma,sans-serif';
+  ctx.lineWidth = Math.round(size * 0.14); ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  const trText = 'Has the Bible changed?';
+  ctx.strokeText(trText, cv.width / 2, trY);
+  ctx.fillStyle = '#ffe9b0'; ctx.fillText(trText, cv.width / 2, trY);
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.direction = 'rtl'; ctx.font = '600 ' + Math.round(size * 0.4) + 'px "Segoe UI",Tahoma,sans-serif';
+  ctx.fillText('حركة: ' + ({ pop: 'نبضة', karaoke: 'كاريوكي', slide: 'انزلاق', fade: 'ظهور ناعم', type: 'كتابة' }[t.anim || 'pop']), cv.width / 2, cv.height * 0.94);
+}
+
 function render() {
   const root = $('#rs-app');
   const body = S.tab === 'video' ? videoView() : S.tab === 'voices' ? voicesView() : S.tab === 'text' ? textView() : S.tab === 'yt' ? ytView() : settingsView();
@@ -649,7 +800,7 @@ function render() {
       ${tabs()}
       ${body}
     </div>`;
-  if (S.tab === 'text') drawPreview();
+  if (S.tab === 'text') { drawPreview(); drawTextPreview(); }
 }
 
 function drawPreview() {
@@ -702,10 +853,28 @@ document.addEventListener('click', async (ev) => {
   if (act === 'render') { await doRender(); return; }
   if (act === 'nomedia') { const s = S.project.scenes[i]; s.mediaKind = 'none'; s.mediaUrl = null; saveProject(); render(); return; }
   if (act === 'copy') {
-    const s = S.project.scenes[i];
-    try { await navigator.clipboard.writeText(s.prompt); setStatus('اتنسخ.', 'ok'); } catch (e) { setStatus('انسخه بإيدك من الخانة.', 'warn'); }
+    const sc = S.project.scenes[i];
+    const text = shotPrompt(sc, S.project);
+    try { await navigator.clipboard.writeText(text); setStatus('البرومبت اتنسخ. الزقه في Flow أو AI Studio.', 'ok'); } catch (e) { setStatus('انسخه بإيدك من الخانة.', 'warn'); }
     return;
   }
+  if (act === 'studio') { window.open('https://aistudio.google.com/apikey', '_blank'); return; }
+  if (act === 'genimg') {
+    const sc = S.project.scenes[i];
+    if (!sc) return;
+    if (!activeKey()) { setStatus('مش محتاج مفتاح لتوليد الصور، بس محتاج نت.', 'warn'); }
+    S.busy = 'img'; render();
+    setStatus('بيولّد صورة المشهد ' + (sc.i + 1) + '...', '');
+    try { await genFor(sc, S.project); saveProject(); S.busy = ''; render(); setStatus('اتولدت صورة المشهد ' + (sc.i + 1) + '.', 'ok'); }
+    catch (e) { S.busy = ''; render(); setStatus(G.friendly(e), 'err'); }
+    return;
+  }
+  if (act === 'genall') { await genAll(S.project); return; }
+  if (act === 'motion') { S.project.motion = el.dataset.id; saveProject(); render(); return; }
+  if (act === 'tanim') { S.project.text.anim = el.dataset.id; saveProject(); render(); return; }
+  if (act === 'tcolor') { S.project.text.color = el.dataset.id; saveProject(); render(); return; }
+  if (act === 'tweight') { S.project.text.weight = S.project.text.weight === 'bold' ? 'normal' : 'bold'; saveProject(); render(); return; }
+  if (act === 'tstroke') { S.project.text.stroke = !S.project.text.stroke; saveProject(); render(); return; }
   if (act === 'cover') {
     const r = (S.project.results || [])[Number(el.dataset.r || 0)];
     if (!r) return;
@@ -891,6 +1060,23 @@ document.addEventListener('input', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
+  const imp = ev.target.closest('[data-act="importall"]');
+  if (imp) {
+    const files = Array.from(imp.files || []).filter((f) => f.type.startsWith('image'));
+    if (!files.length) return;
+    const p = S.project;
+    let n = 0;
+    for (let k = 0; k < files.length && k < p.scenes.length; k++) {
+      const sc = p.scenes[k];
+      if (sc.mediaKind && sc.mediaKind !== 'none' && sc.mediaBlob) continue;
+      sc.mediaKind = 'image'; sc.mediaBlob = files[k]; sc.mediaUrl = URL.createObjectURL(files[k]);
+      await putBlob(p.id + ':m:' + sc.i, files[k]);
+      n++;
+    }
+    saveProject(); render();
+    setStatus(n ? ('اتحطت ' + n + ' صورة على ' + n + ' مشهد. راجع الترتيب وعدّل اللي عايزه.') : 'كل المشاهد عندها صور بالفعل — امسح صورة الأول لو عايز تبدلها.', n ? 'ok' : 'warn');
+    return;
+  }
   const mf = ev.target.closest('[data-act="musicfile"]');
   if (mf) {
     const f = mf.files && mf.files[0];

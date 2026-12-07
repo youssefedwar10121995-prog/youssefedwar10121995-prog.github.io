@@ -61,3 +61,7 @@ audio{width:100%;margin-top:6px}
 .rs-vrow .rs-voice{flex:1;min-width:0}
 .rs-hear{flex:0 0 auto;width:52px;border:1px solid #3a3f46;background:#151a21;color:#e8c979;border-radius:12px;font-size:16px;cursor:pointer}
 .rs-hear:active{background:#222a33}
+.rs-swatch{width:34px;height:34px;border-radius:9px;border:2px solid transparent;cursor:pointer}
+.rs-swatch[aria-pressed="true"]{border-color:#e8c979}
+.rs-pill.rs-ok{background:#12301f;color:#8ee6c8}
+.rs-pill.rs-warn{background:#2c2314;color:#e8c979}
