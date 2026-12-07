@@ -14,6 +14,22 @@ export function tokens() { try { return JSON.parse(localStorage.getItem(TOK) || 
 function saveTokens(t) { try { localStorage.setItem(TOK, JSON.stringify(t)); } catch (e) {} }
 export function disconnect() { try { localStorage.removeItem(TOK); } catch (e) {} }
 
+function oauthMsg(status) {
+  if (status === 400) return 'جوجل رفض الربط. اتأكد إن الـ Client ID صح وإن الرابط المسموح مطابق.';
+  if (status === 401 || status === 403) return 'جوجل رفض الصلاحية. اربط يوتيوب تاني من الزرار.';
+  if (status >= 500) return 'جوجل مشغول دلوقتي. جرّب الربط تاني بعد شوية.';
+  return 'الربط بيوتيوب فشل (' + status + '). جرّب تاني.';
+}
+
+function uploadMsg(status) {
+  if (status === 401) return 'الجلسة انتهت. اربط يوتيوب تاني.';
+  if (status === 403) return 'يوتيوب رفض الرفع. اتأكد إن القناة مسموح لها الرفع من التطبيق ده.';
+  if (status === 400) return 'يوتيوب رفض الفيديو. جرّب تصدّر بصيغة MP4 من الإعدادات وارفع تاني.';
+  if (status === 404) return 'مش لاقي الفيديو على يوتيوب. جرّب ترفعه تاني.';
+  if (status >= 500) return 'يوتيوب مشغول دلوقتي. جرّب الرفع تاني بعد شوية.';
+  return 'الرفع على يوتيوب فشل (' + status + '). جرّب تاني.';
+}
+
 export async function beginAuth() {
   const cid = clientId();
   if (!cid) throw new Error('محتاج الـ Client ID بتاعك الأول.');
@@ -36,7 +52,7 @@ export async function finishAuth(code) {
     grant_type: 'authorization_code', redirect_uri: redirectUri(),
   });
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-  if (!r.ok) throw new Error('جوجل رفض الربط: ' + (await r.text()).slice(0, 200));
+  if (!r.ok) throw new Error(oauthMsg(r.status));
   const j = await r.json();
   saveTokens({ access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3500) * 1000 });
   return true;
@@ -66,11 +82,11 @@ export async function uploadVideo({ blob, title, description, tags, privacy }) {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'video/*' },
     body: JSON.stringify(meta),
   });
-  if (!init.ok) throw new Error('يوتيوب رفض البداية: ' + (await init.text()).slice(0, 240));
+  if (!init.ok) throw new Error(uploadMsg(init.status));
   const location = init.headers.get('Location');
   if (!location) throw new Error('مفيش رابط رفع من يوتيوب.');
   const up = await fetch(location, { method: 'PUT', headers: { 'Content-Type': blob.type || 'video/*' }, body: blob });
-  if (!up.ok) throw new Error('الرفع فشل: ' + (await up.text()).slice(0, 240));
+  if (!up.ok) throw new Error(uploadMsg(up.status));
   const j = await up.json();
   return { id: j.id, url: j.id ? 'https://youtu.be/' + j.id : '' };
 }

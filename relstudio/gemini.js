@@ -1,7 +1,8 @@
 // Gemini API client: script writing, voice catalogue, text-to-speech.
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
-export const TEXT_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+// Order matters: pinned flagship, then Google's hot-swapping alias, then the lite models as real fallbacks.
+export const TEXT_MODELS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
 export const TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview'];
 
 function keyUrl(path, key) { return BASE + path + (path.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key); }
@@ -14,16 +15,74 @@ async function readError(r) {
   return { status: r.status, message: String(msg).slice(0, 400) };
 }
 
-function friendly(err) {
-  const m = String(err && err.message || err);
-  if (/API key not valid|API_KEY_INVALID|invalid.*key/i.test(m)) return 'المفتاح مش صحيح. راجع المفتاح في الإعدادات.';
-  if (/quota|RESOURCE_EXHAUSTED|429/i.test(m)) return 'خلصت حصة اليوم من المفتاح ده. جرّب مفتاح تاني أو استنى بكرة.';
-  if (/PERMISSION_DENIED|403/i.test(m)) return 'جوجل رافض المفتاح ده (403). اتأكد إن المفتاح من Google AI Studio ومفعّل عليه الـ Gemini API.';
-  if (/not found|NOT_FOUND|404/i.test(m)) return 'الموديل مش متاح على المفتاح ده.';
-  if (/fetch|network|Failed to fetch/i.test(m)) return 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.';
-  return m;
+// ---------- errors, retry and recovery ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class GErr extends Error {
+  constructor(code, ar, meta) { super(ar); this.name = 'GErr'; this.code = code; this.ar = ar; this.meta = meta || {}; }
 }
-export { friendly };
+
+const isQuotaMsg = (status, m) => status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit|exceeded/i.test(String(m || ''));
+const isBusyMsg = (status, m) => [500, 502, 503, 504].includes(status) ||
+  /high demand|overloaded|unavailable|temporar|try again|internal error|deadline|backend error/i.test(String(m || ''));
+
+function arFromStatus(status, msg) {
+  const m = String(msg || '');
+  if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(m)) return 'المفتاح مش صحيح. راجع المفتاح في الإعدادات.';
+  if (isQuotaMsg(status, m)) return 'جوجل مشغول أو حصة المفتاح خلصت. هستنى شوية وأجرّب تاني.';
+  if (isBusyMsg(status, m)) return 'جوجل عنده زحمة على الموديل دلوقتي. هستنى ثانية وأجرّب تاني.';
+  if (status === 403) return 'جوجل رافض المفتاح ده. اتأكد إنه مفتاح Gemini من Google AI Studio ومفعّل عليه الاستخدام.';
+  if (status === 404) return 'الموديل مش متاح على المفتاح ده.';
+  if (status === 400) return 'الطلب فيه حاجة جوجل مش قبلها. جرّب تغيّر الموضوع أو اللهجة أو المدة.';
+  if (status === 413) return 'الطلب أكبر من المسموح. قصّر الفيديو أو قلّل المشاهد.';
+  if (status === 401) return 'المفتاح مرفوض. امسحه من الإعدادات والزق مفتاح جديد.';
+  if (status === 0) return 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.';
+  return 'جوجل رجّع خطأ (' + status + '). جرّب تاني بعد شوية.';
+}
+
+// Every provider failure leaves here as Arabic text. Nothing raw in English reaches the screen.
+export function friendly(err) {
+  if (err && err.code === 'all_models') return 'جوجل مشغول جدًا على كل الموديلات دلوقتي. استنى دقيقة وجرّب تاني — الشغل اللي عملته محفوظ.';
+  if (err && err.code === 'bad_json') return 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.';
+  if (err && err.code === 'empty_audio') return 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.';
+  if (err && err.ar) return err.ar;
+  const m = String((err && err.message) || err || '');
+  if (/API key not valid|API_KEY_INVALID/i.test(m)) return 'المفتاح مش صحيح. راجع المفتاح في الإعدادات.';
+  if (/quota|RESOURCE_EXHAUSTED|429/i.test(m)) return 'جوجل مشغول أو حصة المفتاح خلصت. هستنى شوية وأجرّب تاني.';
+  if (/high demand|overload|unavailable|503|temporar/i.test(m)) return 'جوجل عنده زحمة على الموديل دلوقتي. هستنى ثانية وأجرّب تاني.';
+  if (/PERMISSION_DENIED|403/i.test(m)) return 'جوجل رافض المفتاح ده. اتأكد إنه مفتاح Gemini من Google AI Studio.';
+  if (/not found|NOT_FOUND|404/i.test(m)) return 'الموديل مش متاح على المفتاح ده.';
+  if (/fetch|network|Failed to fetch|Load failed/i.test(m)) return 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.';
+  return 'حصلت مشكلة في الاتصال بجوجل. جرّب تاني بعد شوية.';
+}
+
+// One POST with backoff on busy/network, a typed error for the caller to act on.
+async function postJSON(url, body, tries = 3) {
+  let lastStatus = 0; let lastMsg = '';
+  for (let i = 0; i < tries; i++) {
+    let r;
+    try {
+      r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) {
+      if (i < tries - 1) { await sleep(700 * Math.pow(2, i)); continue; }
+      throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.');
+    }
+    if (r.ok) return r;
+    const err = await readError(r);
+    lastStatus = err.status; lastMsg = err.message;
+    if (isQuotaMsg(err.status, err.message)) throw new GErr('quota', arFromStatus(err.status, err.message), err);
+    if (isBusyMsg(err.status, err.message)) {
+      if (i < tries - 1) {
+        let ra = 0; try { ra = Number(r.headers.get('retry-after') || 0); } catch (e) {}
+        await sleep(ra > 0 ? Math.min(ra * 1000, 6000) : 900 * Math.pow(2, i));
+        continue;
+      }
+      throw new GErr('busy', arFromStatus(err.status, err.message), err);
+    }
+    throw new GErr('fatal', arFromStatus(err.status, err.message), err);
+  }
+  throw new GErr('busy', arFromStatus(lastStatus, lastMsg));
+}
 
 function deepAudio(json) {
   let best = null;
@@ -133,19 +192,24 @@ export async function generateScript({ key, model, opts }) {
   const models = [model, ...TEXT_MODELS.filter((m) => m !== model)];
   let last = null;
   for (const m of models) {
-    const r = await fetch(keyUrl(`/models/${m}:generateContent`, key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const r = await postJSON(keyUrl(`/models/${m}:generateContent`, key), {
         contents: [{ role: 'user', parts: [{ text: scriptPrompt(opts) }] }],
         generationConfig: { temperature: 0.95, maxOutputTokens: 4096, responseMimeType: 'application/json', responseSchema: scriptSchema() },
-      }),
-    });
-    if (!r.ok) { last = await readError(r); if ([400, 404].includes(r.status)) continue; throw new Error(friendly(last)); }
-    const j = await r.json();
-    const txt = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');
-    try { return { data: JSON.parse(txt), model: m }; } catch (e) { throw new Error('رد الموديل مش JSON صالح. جرّب تاني.'); }
+      }, 3);
+      const j = await r.json();
+      const txt = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');
+      const clean = txt.trim().replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```\s*$/, '');
+      let data = null;
+      try { data = JSON.parse(clean); } catch (e) { const m2 = clean.match(/\{[\s\S]*\}/); if (m2) { try { data = JSON.parse(m2[0]); } catch (e2) {} } }
+      if (!data || !Array.isArray(data.scenes) || !data.scenes.length) throw new GErr('bad_json', 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.');
+      return { data, model: m };
+    } catch (e) {
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      last = e;
+    }
   }
-  throw new Error(friendly(last || { message: 'كل الموديلات رفضت الطلب' }));
+  throw new GErr('all_models', 'جوجل مشغول جدًا على كل الموديلات دلوقتي. استنى دقيقة وجرّب تاني — الشغل اللي عملته محفوظ.');
 }
 
 // ---------- religious-text check ----------
@@ -168,7 +232,7 @@ ${list}
 }
 
 export async function verifyScript({ key, scenes, topicType }) {
-  const models = [TEXT_MODELS[0], TEXT_MODELS[1]];
+  const models = [TEXT_MODELS[0], TEXT_MODELS[1], TEXT_MODELS[3]].filter(Boolean);
   let last = null;
   for (const m of models) {
     for (const useTools of [true, false]) {
@@ -177,67 +241,73 @@ export async function verifyScript({ key, scenes, topicType }) {
         generationConfig: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: 'application/json' },
       };
       if (useTools) body.tools = [{ google_search: {} }];
-      const r = await fetch(keyUrl(`/models/${m}:generateContent`, key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!r.ok) { last = await readError(r); if ([400, 404].includes(r.status)) break; continue; }
-      const j = await r.json();
-      const txt = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');
-      const m2 = txt.match(/\{[\s\S]*\}/);
-      if (!m2) { last = { message: 'رد المراجعة مش مفهوم' }; continue; }
       try {
+        const r = await postJSON(keyUrl(`/models/${m}:generateContent`, key), body, 3);
+        const j = await r.json();
+        const txt = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');
+        const m2 = txt.match(/\{[\s\S]*\}/);
+        if (!m2) throw new GErr('bad_json', 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.');
         const data = JSON.parse(m2[0]);
         if (data && Array.isArray(data.items)) return data;
-      } catch (e) { last = { message: 'رد المراجعة مش JSON' }; }
+        throw new GErr('bad_json', 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.');
+      } catch (e) {
+        if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+        last = e;
+      }
     }
   }
-  throw new Error(friendly(last || { message: 'المراجعة فشلت' }));
+  throw new GErr('all_models', 'جوجل مشغول جدًا على كل الموديلات دلوقتي. استنى دقيقة وجرّب تاني.');
 }
 
 // ---------- speech ----------
 export async function synthesize({ key, text, voice, style, model }) {
   const styles = style ? [style] : [];
+  const order = [model || TTS_MODELS[0], ...TTS_MODELS.filter((m) => m !== (model || TTS_MODELS[0]))];
+  let last = null;
   // Newer Interactions API first.
-  for (const m of [model || TTS_MODELS[0], ...TTS_MODELS.slice(1)]) {
+  for (const m of order) {
     try {
-      const r = await fetch(keyUrl('/interactions', key), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: m,
-          input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: styles.length ? [{ type: 'speech_metadata', style }] : [] }] }],
-          response_format: { type: 'audio', mime_type: 'audio/wav' },
-          generation_config: { speech_config: [{ voice }] },
-        }),
-      });
-      if (r.ok) {
-        const j = await r.json();
-        const b64 = deepAudio(j);
-        if (b64) return { blob: pcmToWav(b64ToBytes(b64)), model: m, api: 'interactions' };
-      } else if (r.status === 429) { throw new Error(friendly(await readError(r))); }
-    } catch (e) { if (/حص[ة]|429/.test(String(e.message))) throw e; }
+      const r = await postJSON(keyUrl('/interactions', key), {
+        model: m,
+        input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: styles.length ? [{ type: 'speech_metadata', style }] : [] }] }],
+        response_format: { type: 'audio', mime_type: 'audio/wav' },
+        generation_config: { speech_config: [{ voice }] },
+      }, 3);
+      const j = await r.json();
+      const b64 = deepAudio(j);
+      if (b64) return { blob: pcmToWav(b64ToBytes(b64)), model: m, api: 'interactions' };
+      last = new GErr('empty_audio', 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.');
+    } catch (e) {
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      last = e;
+    }
   }
   // Classic generateContent path.
-  let last = null;
-  for (const m of [model || TTS_MODELS[0], ...TTS_MODELS.slice(1)]) {
-    const r = await fetch(keyUrl(`/models/${m}:generateContent`, key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+  for (const m of order) {
+    try {
+      const r = await postJSON(keyUrl(`/models/${m}:generateContent`, key), {
         contents: [{ parts: [{ text }] }],
         generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
-      }),
-    });
-    if (!r.ok) { last = await readError(r); if ([400, 404].includes(r.status)) continue; throw new Error(friendly(last)); }
-    const j = await r.json();
-    const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-    const inline = parts.map((p) => p.inlineData && p.inlineData.data).find(Boolean);
-    if (inline) return { blob: pcmToWav(b64ToBytes(inline)), model: m, api: 'generateContent' };
-    last = { message: 'مفيش صوت في الرد' };
+      }, 3);
+      const j = await r.json();
+      const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+      const inline = parts.map((p) => p.inlineData && p.inlineData.data).find(Boolean);
+      if (inline) return { blob: pcmToWav(b64ToBytes(inline)), model: m, api: 'generateContent' };
+      last = new GErr('empty_audio', 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.');
+    } catch (e) {
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      last = e;
+    }
   }
-  throw new Error(friendly(last || { message: 'الصوت فشل' }));
+  throw last || new GErr('all_models', 'الصوت مش راضي يتولد دلوقتي. استنى دقيقة وجرّب تاني.');
 }
 
 // ---------- voices ----------
 export async function fetchVoices(key) {
-  const r = await fetch(keyUrl('/voices?page_size=1000', key), { headers: { 'Content-Type': 'application/json' } });
-  if (!r.ok) throw new Error(friendly(await readError(r)));
+  let r;
+  try { r = await fetch(keyUrl('/voices?page_size=1000', key), { headers: { 'Content-Type': 'application/json' } }); }
+  catch (e) { throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.'); }
+  if (!r.ok) { const err = await readError(r); throw new GErr(isQuotaMsg(err.status, err.message) ? 'quota' : 'fatal', arFromStatus(err.status, err.message), err); }
   const j = await r.json();
   const arr = j.voices || j.items || j.data || (Array.isArray(j) ? j : []);
   return arr.map((v) => ({
@@ -253,23 +323,20 @@ export async function fetchVoices(key) {
 export async function validateKey(key) {
   if (!key || key.length < 20) return { ok: false, msg: 'المفتاح قصير — الصق المفتاح كامل.' };
   try {
-    const r = await fetch(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }),
-    });
-    if (r.ok) return { ok: true, msg: 'المفتاح شغال ✓' };
-    return { ok: false, msg: friendly(await readError(r)) };
+    await postJSON(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), {
+      contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 },
+    }, 2);
+    return { ok: true, msg: 'المفتاح شغال ✓' };
   } catch (e) { return { ok: false, msg: friendly(e) }; }
 }
 
 export async function testKey({ key, voice }) {
   const out = [];
   try {
-    const r = await fetch(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 20 } }),
-    });
-    out.push(r.ok ? { what: 'السكربت', ok: true } : { what: 'السكربت', ok: false, msg: friendly(await readError(r)) });
+    await postJSON(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), {
+      contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 20 },
+    }, 2);
+    out.push({ what: 'السكربت', ok: true });
   } catch (e) { out.push({ what: 'السكربت', ok: false, msg: friendly(e) }); }
   try {
     const s = await synthesize({ key, text: 'بسم الله', voice: voice || 'Achird', style: 'calm' });

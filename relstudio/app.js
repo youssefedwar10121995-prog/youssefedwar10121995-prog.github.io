@@ -19,6 +19,9 @@ const S = {
   progress: 0,
   library: null,
   libraryErr: '',
+  hearing: '',
+  vLang: '',
+  vq: '',
   project: newProject(),
   result: null,
 };
@@ -89,7 +92,8 @@ function bumpKey(key, kind) {
   const a = keys(); const k = a.find((x) => x.key === key);
   if (k) { k.used = k.used || {}; k.used[kind] = (k.used[kind] || 0) + 1; saveKeys(a); }
 }
-const isQuota = (e) => /حص[ة]|429|RESOURCE_EXHAUSTED|quota/i.test(String((e && e.message) || e));
+const isQuota = (e) => (e && e.code === 'quota') || /حص[ة]|429|RESOURCE_EXHAUSTED|quota/i.test(String((e && e.message) || e));
+const retryOtherKey = (e) => (e && (e.code === 'quota' || e.code === 'busy' || e.code === 'all_models'));
 async function withKeys(kind, fn) {
   const a = keys().filter((k) => !isDead(k));
   if (!a.length) throw new Error('كل المفاتيح خلصت حصتها النهاردة. ضيف مفتاح جديد من الإعدادات.');
@@ -101,6 +105,7 @@ async function withKeys(kind, fn) {
       return out;
     } catch (e) {
       if (isQuota(e)) { markDead(k.key); last = e; setStatus('مفتاح خلصت حصته، بحوّل على اللي بعده...', 'warn'); continue; }
+      if (retryOtherKey(e)) { last = e; setStatus('جوجل مشغول، بجرّب مفتاح تاني...', 'warn'); continue; }
       throw e;
     }
   }
@@ -160,7 +165,10 @@ async function loadProject() {
 // ---------- helpers ----------
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel) => document.querySelector(sel);
-function setStatus(text, kind) { S.status = { text, kind: kind || '' }; const el = $('#rs-status'); if (el) { el.textContent = text; el.className = 'rs-status ' + (kind || ''); } }
+function setStatus(text, kind) {
+  let t = String(text == null ? '' : text);
+  if (kind === 'err' && /[A-Za-z]{4,}/.test(t)) t = 'حصلت مشكلة مؤقتة مع جوجل. جرّب تاني بعد شوية — شغلك محفوظ.';
+  S.status = { text: t, kind: kind || '' }; const el = $('#rs-status'); if (el) { el.textContent = t; el.className = 'rs-status ' + (kind || ''); } }
 function busy(name) { S.busy = name; render(); }
 
 function selectedExports(p) {
@@ -220,7 +228,7 @@ async function doScript() {
     }));
     p.meta = { title: data.title || '', description: data.description || '', hashtags: data.hashtags || '' };
     saveProject(); render();
-    setStatus('تم. السكربت ' + p.scenes.length + ' مشهد (' + model + ').', 'ok');
+    setStatus('تم. السكربت ' + p.scenes.length + ' مشهد.', 'ok');
   } catch (e) { setStatus(G.friendly(e), 'err'); }
   S.busy = ''; render();
 }
@@ -262,7 +270,7 @@ async function doAudio() {
         break;
       } catch (e) {
         const msg = G.friendly(e);
-        const quota = /حص[ة]|429|RESOURCE_EXHAUSTED/.test(msg + ' ' + (e && e.message));
+        const quota = isQuota(e);
         if (quota && attempt < 2) {
           attempt++;
           setStatus('الحصة مزدحمة، هستنى ٣٠ ثانية وأكمل (' + attempt + '/2)...', 'warn');
@@ -458,30 +466,77 @@ function videoView() {
   `;
 }
 
+function sampleText() {
+  const p = S.project;
+  const c = (p.scenes[0] && p.scenes[0].chunks && p.scenes[0].chunks[0] && p.scenes[0].chunks[0].text) || '';
+  if (c) return c;
+  return p.lang && p.lang.indexOf('ar') === 0 ? 'أهلاً بيك. ده صوتي في الفيديو، قولي رأيك.' : 'Hi, this is how I will sound in your video.';
+}
+
+async function ensureLibrary(force) {
+  if (S.library && !force) return;
+  if (!force) {
+    try { const c = JSON.parse(lsGet('rs_lib_v1') || 'null'); if (c && c.voices && c.voices.length) { S.library = c.voices; render(); return; } } catch (e) {}
+  }
+  if (!activeKey()) { S.libraryErr = 'ضيف مفتاح جوجل من الإعدادات عشان أنزّل قايمة الأصوات.'; render(); return; }
+  S.libraryErr = '';
+  try {
+    const v = await G.fetchVoices(activeKey());
+    S.library = v;
+    lsSet('rs_lib_v1', JSON.stringify({ at: Date.now(), voices: v }));
+  } catch (e) { S.libraryErr = G.friendly(e); }
+  render();
+}
+
+function voiceRow(v, name, desc, sub) {
+  const on = S.project.voice === v.id;
+  return `<div class="rs-vrow">
+    <button class="rs-voice" data-act="voice" data-id="${esc(v.id)}" data-label="${esc(name)}" aria-pressed="${on}">
+      <span><b>${esc(name)}</b>${on ? ' <span class="rs-badge">مختار</span>' : ''}<small>${esc(desc)}</small></span>
+      <small>${esc(sub)}</small></button>
+    <button class="rs-hear" data-act="hear" data-id="${esc(v.id)}" aria-label="اسمع الصوت قبل ما تختار">${S.hearing === v.id ? '…' : '▶'}</button>
+  </div>`;
+}
+
 function voicesView() {
   const p = S.project;
-  const lib = (S.library || []).filter((v) => {
-    if (p.lang.startsWith('ar')) return /^ar/i.test(v.lang) || /arab/i.test(v.lang + ' ' + v.accent);
-    return v.lang.toLowerCase().startsWith(p.lang.toLowerCase().slice(0, 2));
+  const all = S.library || [];
+  const projLang = p.lang.startsWith('ar') ? 'ar' : p.lang.slice(0, 2).toLowerCase();
+  const langOpts = Array.from(new Set(all.map((v) => (v.lang || '').slice(0, 2).toLowerCase()).filter(Boolean))).sort();
+  const q = (S.vq || '').trim().toLowerCase();
+  let lib = all.filter((v) => {
+    const l = (v.lang || '').toLowerCase();
+    if (S.vLang === 'all') return true;
+    if (S.vLang) return l.indexOf(S.vLang) === 0;
+    if (projLang === 'ar') return l.indexOf('ar') === 0 || /arab/i.test(v.lang + ' ' + v.accent);
+    return l.indexOf(projLang) === 0;
   });
+  if (q) lib = lib.filter((v) => (v.name + ' ' + v.id + ' ' + v.accent + ' ' + v.lang).toLowerCase().indexOf(q) > -1);
+  const hearHint = 'دوس ▶ عشان تسمع الصوت قبل ما تختاره.';
   return `
   <div class="rs-card">
     <h2>الأصوات</h2>
+    <div class="rs-muted">${hearHint} الصوت المختار دلوقتي: <b>${esc(p.voiceLabel || p.voice)}</b>.</div>
     <div class="rs-muted">اللغة الحالية: ${esc(languageLabel(p.lang))}. غيّر اللغة من تبويب الفيديو لو عايز لغة تانية.</div>
     <div class="rs-hr"></div>
     <h3>أصوات الاستوديو (${STUDIO_VOICES.length})</h3>
     <div class="rs-list">
-      ${STUDIO_VOICES.map((v) => `<button class="rs-voice" data-act="voice" data-id="${v.id}" data-label="${esc(v.ar)}" aria-pressed="${p.voice === v.id}">
-        <span><b>${v.ar}</b> ${v.star ? '<span class="rs-badge">اختيارك</span>' : ''}<small>${esc(v.desc)}</small></span>
-        <small>${v.id}</small></button>`).join('')}
+      ${STUDIO_VOICES.map((v) => voiceRow(v, v.ar, v.desc, v.id)).join('')}
     </div>
     <div class="rs-hr"></div>
-    <h3>مكتبة جوجل الموسّعة ${S.library ? '(' + lib.length + ' صوت للغة دي)' : ''}</h3>
+    <h3>مكتبة جوجل الموسّعة ${all.length ? '(' + lib.length + ' من ' + all.length + ')' : ''}</h3>
     ${S.libraryErr ? `<div class="rs-note">${esc(S.libraryErr)}</div>` : ''}
-    <div class="rs-row"><button class="rs-btn2" data-act="loadvoices">${S.library ? 'حدّث المكتبة' : 'نزّل قايمة الأصوات من جوجل'}</button></div>
+    <div class="rs-row" style="gap:8px;flex-wrap:wrap">
+      <input data-bind="vq" placeholder="دوّر على اسم صوت" value="${esc(S.vq || '')}" style="flex:1;min-width:140px">
+      <select data-bind="vlang">
+        <option value="" ${S.vLang === '' ? 'selected' : ''}>لغة الفيديو</option>
+        <option value="all" ${S.vLang === 'all' ? 'selected' : ''}>كل اللغات</option>
+        ${langOpts.map((l) => `<option value="${l}" ${S.vLang === l ? 'selected' : ''}>${esc(languageLabel(l))}</option>`).join('')}
+      </select>
+    </div>
+    <div class="rs-row" style="margin-top:8px"><button class="rs-btn2" data-act="loadvoices">${all.length ? 'حدّث المكتبة من جوجل' : 'نزّل قايمة الأصوات من جوجل'}</button></div>
     <div class="rs-list">
-      ${lib.slice(0, 200).map((v) => `<button class="rs-voice" data-act="voice" data-id="${esc(v.id)}" data-label="${esc(v.name)}" aria-pressed="${p.voice === v.id}">
-        <span><b>${esc(v.name)}</b><small>${esc([v.accent, v.gender, v.desc].filter(Boolean).join(' — ')).slice(0, 90)}</small></span><small>${esc(v.id)}</small></button>`).join('')}
+      ${lib.slice(0, 400).map((v) => voiceRow(v, v.name, [v.accent, v.gender, v.desc].filter(Boolean).join(' — ').slice(0, 90), v.id)).join('') || '<div class="rs-muted">مفيش أصوات مطابقة. غيّر الفلتر أو نزّل المكتبة.</div>'}
     </div>
   </div>`;
 }
@@ -626,7 +681,7 @@ document.addEventListener('click', async (ev) => {
   if (!el) return;
   const act = el.dataset.act;
   const i = el.dataset.i != null ? Number(el.dataset.i) : null;
-  if (act === 'tab') { S.tab = el.dataset.id; render(); return; }
+  if (act === 'tab') { S.tab = el.dataset.id; render(); if (S.tab === 'voices') ensureLibrary(false); return; }
   if (act === 'export') {
     const id = el.dataset.id;
     const set = new Set(S.project.exports || []);
@@ -703,7 +758,7 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (act === 'ytconnect') {
-    try { await YT.beginAuth(); } catch (e) { $('#rs-yt').textContent = e.message; $('#rs-yt').className = 'rs-status err'; }
+    try { await YT.beginAuth(); } catch (e) { $('#rs-yt').textContent = G.friendly(e); $('#rs-yt').className = 'rs-status err'; }
     return;
   }
   if (act === 'ytdisconnect') { YT.disconnect(); render(); return; }
@@ -716,7 +771,7 @@ document.addEventListener('click', async (ev) => {
       const tags = (S.project.meta.hashtags || '').split(/[#,\s]+/).filter(Boolean).slice(0, 12);
       const out = await YT.uploadVideo({ blob, title: S.project.meta.title || S.project.topic, description: S.project.meta.description, tags, privacy: 'unlisted' });
       setStatus('اترفع على يوتيوب: ' + out.url, 'ok');
-    } catch (e) { setStatus('الرفع فشل: ' + (e.message || e), 'err'); }
+    } catch (e) { setStatus(G.friendly(e), 'err'); }
     return;
   }
   if (act === 'saveone') {
@@ -775,11 +830,33 @@ document.addEventListener('click', async (ev) => {
     out.className = 'rs-status ' + (res.every((r) => r.ok) ? 'ok' : 'warn');
     return;
   }
+  if (act === 'hear') {
+    const id = el.dataset.id;
+    if (S.hearing) return;
+    if (!activeKey()) { setStatus('ضيف مفتاح جوجل من الإعدادات عشان تسمع الصوت.', 'err'); return; }
+    S.hearing = id; render();
+    try {
+      const txt = sampleText();
+      const ck = 'sample:' + id + ':' + txt.slice(0, 24);
+      let blob = await getBlob(ck);
+      if (!blob) {
+        const r = await withKeys('tts', (key) => G.synthesize({ key, text: txt, voice: id, style: 'natural, warm, clear' }));
+        blob = r.blob;
+        await putBlob(ck, blob);
+      }
+      S.hearing = ''; render();
+      const url = URL.createObjectURL(blob);
+      const au = new Audio(url);
+      au.onended = () => URL.revokeObjectURL(url);
+      au.play().catch(() => setStatus('المتصفح منع التشغيل. دوس ▶ تاني.', 'err'));
+      setStatus('بيسمّعك الصوت…', '');
+    } catch (e) { S.hearing = ''; render(); setStatus(G.friendly(e), 'err'); }
+    return;
+  }
   if (act === 'loadvoices') {
     if (!activeKey()) { setStatus('ضيف المفتاح الأول.', 'err'); return; }
     el.textContent = 'بينزّل...';
-    try { S.library = await G.fetchVoices(activeKey()); S.libraryErr = ''; } catch (e) { S.libraryErr = G.friendly(e); }
-    render(); return;
+    return;
   }
 });
 
@@ -790,6 +867,8 @@ document.addEventListener('input', (ev) => {
   const i = el.dataset.i != null ? Number(el.dataset.i) : null;
   const val = el.value;
   if (path === 'key') { S.key = val; return; }
+  if (path === 'vq') { S.vq = val; render(); return; }
+  if (path === 'vlang') { S.vLang = val; render(); return; }
   if (path === 'topic') { S.project.topic = val; return; }
   if (path === 'seconds') { S.project.seconds = Number(val); saveProject(); return; }
   if (path === 'lang') { S.project.lang = val; saveProject(); render(); return; }

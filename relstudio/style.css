@@ -56,3 +56,8 @@ audio{width:100%;margin-top:6px}
 .rs-step.on{color:#1a1206;background:var(--gold);border-color:transparent;font-weight:700}
 .rs-hide{display:none!important}
 @media (max-width:420px){ .rs-wrap{padding:10px 10px 30px} }
+
+.rs-vrow{display:flex;gap:8px;align-items:stretch;width:100%}
+.rs-vrow .rs-voice{flex:1;min-width:0}
+.rs-hear{flex:0 0 auto;width:52px;border:1px solid #3a3f46;background:#151a21;color:#e8c979;border-radius:12px;font-size:16px;cursor:pointer}
+.rs-hear:active{background:#222a33}
