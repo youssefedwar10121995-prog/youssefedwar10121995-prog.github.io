@@ -328,6 +328,9 @@ async function doAudio() {
   if (p.voiceLock && p.voiceLock !== p.voice) { p.voiceModel = ''; }
   p.voiceLock = p.voice;
   S.busy = 'audio'; render();
+  let ttsModels = [];
+  try { ttsModels = await G.pickTTS(activeKey()); } catch (e) { ttsModels = []; }
+  logev('TTS', 'chain=' + ttsModels.slice(0, 5).join(','));
   const total = p.scenes.length;
   let done = 0;
   for (let pass = 1; pass <= 2; pass++) {
@@ -338,7 +341,7 @@ async function doAudio() {
         setStatus('بيسجل الصوت ' + (done + 1) + ' من ' + total + '...', '');
         S.progress = done / total; paintProgress();
         const style = s.isPrayer ? 'tender, calm, sincere prayer voice, slow' : 'natural storyteller, warm, clear Arabic delivery';
-        const r = await withKeys('tts', (key) => G.synthesize({ key, text: s.narration, voice: p.voice, style, model: p.voiceModel || undefined, strict: !!p.voiceModel }));
+        const r = await withKeys('tts', (key) => G.synthesize({ key, text: s.narration, voice: p.voice, style, models: ttsModels, model: p.voiceModel || undefined, strict: !!p.voiceModel }));
         s.audioBlob = r.blob; s.hasAudio = true; s.audioModel = r.model;
         if (!p.voiceModel) { p.voiceModel = r.model; saveProject(); }
         await putBlob(p.id + ':a:' + s.i, r.blob);

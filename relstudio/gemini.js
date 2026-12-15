@@ -186,23 +186,14 @@ async function postJSON(url, body, tries = 3, ms = 45000) {
     lastStatus = err.status; lastMsg = err.message;
     if (isQuotaMsg(err.status, err.message)) {
       if (i < tries - 1) {
-        let ra = 0; try { ra = Number(r.headers.get('retry-after') || 0); } catch (e) {}
-        const wait = ra > 0 ? Math.min(ra * 1000, 15000) : [2000, 5000, 10000][i] || 10000;
-        lg('429', 'retry in ' + wait + 'ms (attempt ' + (i + 1) + ')');
-        await sleep(wait);
+        lg('429', 'retry once in 2000ms');
+        await sleep(2000);
         lastStatus = err.status; lastMsg = err.message;
         continue;
       }
       throw new GErr('quota', arFromStatus(err.status, err.message), err);
     }
-    if (isBusyMsg(err.status, err.message)) {
-      if (i < tries - 1) {
-        let ra = 0; try { ra = Number(r.headers.get('retry-after') || 0); } catch (e) {}
-        await sleep(ra > 0 ? Math.min(ra * 1000, 6000) : 900 * Math.pow(2, i));
-        continue;
-      }
-      throw new GErr('busy', arFromStatus(err.status, err.message), err);
-    }
+    if (isBusyMsg(err.status, err.message)) throw new GErr('busy', arFromStatus(err.status, err.message), err);
     throw new GErr('fatal', arFromStatus(err.status, err.message), err);
   }
   throw new GErr('busy', arFromStatus(lastStatus, lastMsg));
@@ -389,9 +380,10 @@ export async function verifyScript({ key, scenes, topicType }) {
 }
 
 // ---------- speech ----------
-export async function synthesize({ key, text, voice, style, model, strict }) {
+export async function synthesize({ key, text, voice, style, model, strict, models }) {
   const styles = style ? [style] : [];
-  const order = strict && model ? [model] : [model || TTS_MODELS[0], ...TTS_MODELS.filter((m) => m !== (model || TTS_MODELS[0]))];
+  const base = (models && models.length) ? models : TTS_MODELS;
+  const order = strict && model ? [model] : [model || base[0], ...base.filter((m) => m !== (model || base[0]))];
   let last = null;
   // Newer Interactions API first.
   for (const m of order) {
@@ -510,6 +502,31 @@ export async function listModels(key) {
   return { status: 200, raw: '', models: usable, total: all.length };
 }
 
+export async function pickTTS(key) {
+  const cacheKey = 'rs_tts_v1';
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+    if (c && c.day === day && c.models && c.models.length) return c.models;
+  } catch (e) { }
+  let found = [];
+  try {
+    const r = await httpDo('GET', keyUrl('/models?pageSize=1000', key), {}, null, 20000);
+    if (r.status === 200) {
+      const j = await r.json();
+      found = (j.models || []).map((m) => String(m.name || '').replace(/^models\//, '')).filter((n) => /tts/i.test(n));
+    }
+  } catch (e) { lg('TTSLIST', 'failed: ' + ((e && e.message) || e)); }
+  if (!found.length) return TTS_MODELS.slice();
+  const out = [];
+  for (const p of TTS_MODELS) if (found.indexOf(p) >= 0) out.push(p);
+  for (const n of found) if (out.indexOf(n) < 0 && /^gemini-3/.test(n)) out.push(n);
+  for (const n of found) if (out.indexOf(n) < 0 && !/^gemini-2/.test(n)) out.push(n);
+  try { localStorage.setItem(cacheKey, JSON.stringify({ day: day, models: out })); } catch (e) { }
+  lg('TTSLIST', 'found ' + out.length + ': ' + out.slice(0, 5).join(','));
+  return out;
+}
+
 export async function pickModels(key) {
   const cacheKey = 'rs_models_v1';
   const day = new Date().toISOString().slice(0, 10);
@@ -526,10 +543,13 @@ export async function pickModels(key) {
     lg('MODELS', 'list failed: ' + ((e && e.message) || e));
   }
   if (!found.length) return TEXT_MODELS.slice();
-  const pref = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-lite-latest'];
+  const pref = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-flash-lite-latest', 'gemini-3.5-flash-latest',
+    'gemini-3.1-flash-lite', 'gemini-3.1-flash', 'gemini-3.8-flash', 'gemini-3.8-flash-lite'];
   const out = [];
   for (const p of pref) if (found.indexOf(p) >= 0) out.push(p);
-  for (const n of found) if (out.indexOf(n) < 0) out.push(n);
+  for (const n of found) if (out.indexOf(n) < 0 && /^gemini-3/.test(n)) out.push(n);
+  for (const n of found) if (out.indexOf(n) < 0 && /flash/.test(n) && !/^gemini-2/.test(n)) out.push(n);
+  for (const n of found) if (out.indexOf(n) < 0 && !/^gemini-2/.test(n)) out.push(n);
   try { localStorage.setItem(cacheKey, JSON.stringify({ day: day, models: out })); } catch (e) { }
   return out;
 }
