@@ -168,11 +168,32 @@ async function loadProject() {
 // ---------- helpers ----------
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = (sel) => document.querySelector(sel);
+// ---------- سجل الأخطاء ----------
+const LOG_KEY = 'rs_log_v1';
+function logev(tag, msg) {
+  const line = new Date().toISOString().slice(11, 19) + ' [' + tag + '] ' + String(msg == null ? '' : msg).slice(0, 600);
+  try { const a = JSON.parse(lsGet(LOG_KEY) || '[]'); a.push(line); while (a.length > 400) a.shift(); lsSet(LOG_KEY, JSON.stringify(a)); } catch (e) {}
+  try { console.log(line); } catch (e) {}
+}
+function logLines(n) { try { const a = JSON.parse(lsGet(LOG_KEY) || '[]'); return a.slice(-(n || 60)); } catch (e) { return []; } }
+function clearLog() { try { lsSet(LOG_KEY, '[]'); } catch (e) {} }
+
 function setStatus(text, kind) {
   let t = String(text == null ? '' : text);
-  if (kind === 'err' && /[A-Za-z]{4,}/.test(t)) t = 'حصلت مشكلة مؤقتة مع جوجل. جرّب تاني بعد شوية — شغلك محفوظ.';
+  if (kind === 'err') logev('ERR', t);
+  if (kind === 'err' && /[A-Za-z]{4,}/.test(t)) t = 'حصلت مشكلة مؤقتة مع جوجل. جرّب تاني بعد شوية — شغلك محفوظ. التفاصيل في سجل الأخطاء في الإعدادات.';
   S.status = { text: t, kind: kind || '' }; const el = $('#rs-status'); if (el) { el.textContent = t; el.className = 'rs-status ' + (kind || ''); } }
-function busy(name) { S.busy = name; render(); }
+function busy(name) { S.busy = name; S.busyAt = Date.now(); logev('START', name); render(); }
+function endBusy() { S.busy = ''; S.busyAt = 0; render(); }
+function startTicker() {
+  setInterval(() => {
+    const el = $('#rs-elapsed');
+    if (!el) return;
+    if (!S.busy || !S.busyAt) { el.textContent = ''; return; }
+    const sec = Math.floor((Date.now() - S.busyAt) / 1000);
+    el.textContent = sec > 25 ? ('لسه بيحاول… ' + sec + ' ثانية — النت ممكن يكون ضعيف، تقدر تلغي') : ('بيشتغل… ' + sec + ' ثانية');
+  }, 1000);
+}
 
 function selectedExports(p) {
   const ids = (p.exports && p.exports.length) ? p.exports : ['v1080'];
@@ -398,7 +419,7 @@ function videoView() {
       ${RHYTHMS.map((r) => `<button class="rs-opt" data-act="rhythm" data-id="${r.id}" aria-pressed="${p.rhythm === r.id}"><b>${r.ar}</b><span>${r.desc}</span></button>`).join('')}
     </div>
     <div class="rs-hr"></div>
-    <button class="rs-btn" data-act="script" ${S.busy ? 'disabled' : ''}>${p.scenes.length ? 'اكتب السكربت تاني' : 'اكتب السكربت والمشاهد'}</button>
+    ${!activeKey() ? '<button class="rs-btn2" data-act="tab" data-id="settings" style="border-color:#5a3a1a">ناقص مفتاح جوجل — اضغط هنا وحط المفتاح، وبعدها اكتب السكربت</button>' : `<button class="rs-btn" data-act="script" ${S.busy ? 'disabled' : ''}>${p.scenes.length ? 'اكتب السكربت تاني' : 'اكتب السكربت والمشاهد'}</button>`}
     <div id="rs-status" class="rs-status ${S.status.kind || ''}">${esc(S.status.text)}</div>
     ${S.busy === 'script' ? '<div class="rs-bar"><i style="width:35%"></i></div>' : ''}
   </div>
@@ -457,7 +478,7 @@ function videoView() {
       ${it.correction ? `<div class="rs-muted">التصحيح: ${esc(it.correction)}</div>` : ''}
       ${it.source ? `<div class="rs-muted" style="word-break:break-all">المصدر: ${esc(it.source)}</div>` : ''}</div>`).join('')}</div>` : '<div class="rs-muted">لسه ما اتراجعش. المراجعة بتستخدم بحث جوجل وبتديك مرجع لكل آية.</div>'}
     <div class="rs-hr"></div>
-    <button class="rs-btn" data-act="audio" ${S.busy ? 'disabled' : ''}>ولّد الصوت (${esc(p.voiceLabel || p.voice)})</button>
+    ${!activeKey() ? '<button class="rs-btn2" data-act="tab" data-id="settings" style="border-color:#5a3a1a">الصوت محتاج مفتاح جوجل — اضغط وحطه</button>' : `<button class="rs-btn" data-act="audio" ${S.busy ? 'disabled' : ''}>ولّد الصوت (${esc(p.voiceLabel || p.voice)})</button>`}
     <div class="rs-muted">${esc(usageLine())}</div>
     ${S.busy === 'audio' ? '<div class="rs-bar" id="rs-progress"><i style="width:0%"></i></div>' : ''}
   </div>
@@ -767,6 +788,16 @@ function settingsView() {
     </div>
   </div>
   <div class="rs-card">
+    <h2>سجل الأخطاء</h2>
+    <div class="rs-muted">لو حاجة وقفت أو علّقت، السجل ده بيقول آخر اللي حصل. احفظه وابعته وده أسرع طريق للحل.</div>
+    <div class="rs-row" style="margin-top:10px">
+      <button class="rs-btn2" data-act="savelog">احفظ السجل كملف</button>
+      <button class="rs-btn2" data-act="nettest">اختبر الاتصال بجوجل</button>
+      <button class="rs-btn2" data-act="clearlog">امسح السجل</button>
+    </div>
+    <pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;max-height:220px;overflow:auto;background:#0a0d12;border:1px solid #1e2633;border-radius:10px;padding:8px;margin-top:10px">${esc(logLines(40).join('\n') || 'السجل فاضي.')}</pre>
+  </div>
+  <div class="rs-card">
     <h2>عن التطبيق</h2>
     <div class="rs-muted">السكربت والصوت والصور بتيجي من جوجل بمفتاحك. التجميع بيحصل على تليفونك. مفيش سيرفر ولا اشتراك.</div>
   </div>`;
@@ -822,6 +853,8 @@ function render() {
         <span class="rs-badge">${esc(languageLabel(S.project.lang))}</span>
       </div>
       ${tabs()}
+      ${S.busy ? '<div class="rs-busybar"><span id="rs-elapsed">بيشتغل…</span><button class="rs-btn2" data-act="cancel">إلغاء</button></div>' : ''}
+      ${!activeKey() ? '<div class="rs-note" style="border-color:#5a3a1a;background:#1c1610;margin:8px 0"><b>ناقص مفتاح جوجل.</b> من غير المفتاح التطبيق مش بيكتب سكربت ولا بيعمل صوت. المفتاح مجاني وبياخد دقيقة.<div class="rs-row" style="margin-top:8px"><button class="rs-btn" data-act="tab" data-id="settings">حط المفتاح دلوقتي</button></div></div>' : ''}
       ${body}
     </div>`;
   if (S.tab === 'text') { drawPreview(); drawTextPreview(); }
@@ -857,6 +890,34 @@ document.addEventListener('click', async (ev) => {
   const act = el.dataset.act;
   const i = el.dataset.i != null ? Number(el.dataset.i) : null;
   if (act === 'tab') { S.tab = el.dataset.id; render(); if (S.tab === 'voices') ensureLibrary(false); return; }
+  if (act === 'cancel') { try { G.cancelAll(); } catch (e) {} S.busy = ''; S.busyAt = 0; render(); setStatus('اتلغى. مفيش حاجة اتخربت — تقدر تجرّب تاني وقت ما تحب.', 'warn'); logev('CANCEL', 'المستخدم لغى'); return; }
+  if (act === 'clearlog') { clearLog(); render(); setStatus('السجل اتمسح.', 'ok'); return; }
+  if (act === 'savelog') {
+    const txt = 'استوديو الفيديوهات — سجل الأخطاء\n' + new Date().toString() + '\n' + navigator.userAgent + '\n\n' + logLines(400).join('\n') + '\n';
+    const b = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = 'سجل-استوديو.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setStatus('السجل اتحفظ في التنزيلات.', 'ok'); return;
+  }
+  if (act === 'nettest') {
+    const out = $('#rs-test');
+    if (out) { out.textContent = 'بيختبر الاتصال بجوجل...'; out.className = 'rs-status'; }
+    const t0 = Date.now();
+    try {
+      G.resetCancel();
+      const r = await G.ping();
+      const ms = Date.now() - t0;
+      logev('PING', 'status=' + r.status + ' in ' + ms + 'ms');
+      if (out) { out.textContent = 'الاتصال بجوجل شغال (' + ms + ' مللي ثانية، رد ' + r.status + ').'; out.className = 'rs-status ok'; }
+    } catch (e) {
+      const ms = Date.now() - t0;
+      logev('PING', 'fail in ' + ms + 'ms: ' + ((e && e.message) || e));
+      if (out) { out.textContent = 'الاتصال فشل بعد ' + Math.round(ms / 1000) + ' ثانية: ' + G.friendly(e); out.className = 'rs-status err'; }
+    }
+    return;
+  }
   if (act === 'export') {
     const id = el.dataset.id;
     const set = new Set(S.project.exports || []);
@@ -871,10 +932,10 @@ document.addEventListener('click', async (ev) => {
   if (act === 'rhythm') { S.project.rhythm = el.dataset.id; saveProject(); render(); return; }
   if (act === 'voice') { S.project.voice = el.dataset.id; S.project.voiceLabel = el.dataset.label || el.dataset.id; saveProject(); render(); return; }
   if (act === 'textmode') { S.project.text.mode = el.dataset.id; saveProject(); render(); return; }
-  if (act === 'script') { await doScript(); return; }
-  if (act === 'review') { await doReview(); return; }
-  if (act === 'audio') { await doAudio(); return; }
-  if (act === 'render') { await doRender(); return; }
+  if (act === 'script') { G.resetCancel(); await doScript(); return; }
+  if (act === 'review') { G.resetCancel(); await doReview(); return; }
+  if (act === 'audio') { G.resetCancel(); await doAudio(); return; }
+  if (act === 'render') { G.resetCancel(); await doRender(); return; }
   if (act === 'nomedia') { const s = S.project.scenes[i]; s.mediaKind = 'none'; s.mediaUrl = null; saveProject(); render(); return; }
   if (act === 'copy') {
     const sc = S.project.scenes[i];
@@ -894,7 +955,7 @@ document.addEventListener('click', async (ev) => {
     catch (e) { S.busy = ''; render(); setStatus(G.friendly(e), 'err'); }
     return;
   }
-  if (act === 'genall') { await genAll(S.project); return; }
+  if (act === 'genall') { G.resetCancel(); await genAll(S.project); return; }
   if (act === 'motion') { S.project.motion = el.dataset.id; saveProject(); render(); return; }
   if (act === 'tanim') { S.project.text.anim = el.dataset.id; saveProject(); render(); return; }
   if (act === 'tcolor') { S.project.text.color = el.dataset.id; saveProject(); render(); return; }
@@ -1124,6 +1185,12 @@ document.addEventListener('change', async (ev) => {
 
 // ---------- boot ----------
 (async function boot() {
+  startTicker();
+  try { G.setLogger(logev); } catch (e) {}
+  window.addEventListener('error', (e) => logev('WINDOW', ((e && e.message) || '') + ' @' + ((e && e.filename) || '') + ':' + ((e && e.lineno) || '')));
+  window.addEventListener('unhandledrejection', (e) => logev('REJECT', (e && e.reason && (e.reason.message || e.reason)) || ''));
+  logev('BOOT', 'origin=' + location.origin + ' ua=' + String(navigator.userAgent).slice(0, 90));
+  setInterval(() => { if (window.AndroidBridge && !window.__rsNativeLog) { window.__rsNativeLog = 1; logev('BOOT', 'الواجهة الأصلية موجودة (APK)'); } }, 2000);
   try {
     const q = new URLSearchParams(location.search);
     if (q.get('code') && YT.clientId()) {

@@ -18,6 +18,43 @@ async function readError(r) {
 // ---------- errors, retry and recovery ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ---------- logger hook ----------
+let logger = null;
+export function setLogger(fn) { logger = fn; }
+function lg(tag, msg) { if (logger) { try { logger(tag, msg); } catch (e) {} } }
+
+// ---------- cancellation + hard timeouts ----------
+let cancelled = false;
+const inflight = new Set();
+export function resetCancel() { cancelled = false; }
+export function wasCancelled() { return cancelled; }
+export function cancelAll() {
+  cancelled = true;
+  try { inflight.forEach((c) => { try { c.abort(); } catch (e) {} }); } catch (e) {}
+  inflight.clear();
+}
+
+async function fetchT(url, opts, ms) {
+  if (cancelled) throw new GErr('cancelled', 'اتلغى.');
+  const limit = Math.max(3000, ms || 45000);
+  const ctl = new AbortController();
+  inflight.add(ctl);
+  const id = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, limit);
+  try {
+    const o = Object.assign({}, opts || {}, { signal: ctl.signal });
+    return await fetch(url, o);
+  } catch (e) {
+    if (cancelled) throw new GErr('cancelled', 'اتلغى.');
+    if (e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')))) {
+      throw new GErr('timeout', 'جوجل ماردّش في ' + Math.round(limit / 1000) + ' ثانية. النت عندك ممكن يكون ضعيف — جرّب تاني.');
+    }
+    throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.');
+  } finally {
+    clearTimeout(id);
+    inflight.delete(ctl);
+  }
+}
+
 export class GErr extends Error {
   constructor(code, ar, meta) { super(ar); this.name = 'GErr'; this.code = code; this.ar = ar; this.meta = meta || {}; }
 }
@@ -46,6 +83,8 @@ export function friendly(err) {
   if (err && err.code === 'bad_json') return 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.';
   if (err && err.code === 'empty_audio') return 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.';
   if (err && err.ar) return err.ar;
+  if (err && err.code === 'timeout') return err.ar || 'جوجل ماردّش في الوقت المحدد. جرّب تاني.';
+  if (err && err.code === 'cancelled') return 'اتلغى.';
   const m = String((err && err.message) || err || '');
   if (/API key not valid|API_KEY_INVALID/i.test(m)) return 'المفتاح مش صحيح. راجع المفتاح في الإعدادات.';
   if (/quota|RESOURCE_EXHAUSTED|429/i.test(m)) return 'جوجل مشغول أو حصة المفتاح خلصت. هستنى شوية وأجرّب تاني.';
@@ -57,18 +96,21 @@ export function friendly(err) {
 }
 
 // One POST with backoff on busy/network, a typed error for the caller to act on.
-async function postJSON(url, body, tries = 3) {
+async function postJSON(url, body, tries = 3, ms = 45000) {
   let lastStatus = 0; let lastMsg = '';
   for (let i = 0; i < tries; i++) {
+    if (cancelled) throw new GErr('cancelled', 'اتلغى.');
     let r;
     try {
-      r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      r = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, ms);
     } catch (e) {
+      if (e && (e.code === 'timeout' || e.code === 'cancelled')) throw e;
       if (i < tries - 1) { await sleep(700 * Math.pow(2, i)); continue; }
       throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.');
     }
-    if (r.ok) return r;
+    if (r.ok) { lg('HTTP', url.replace(/key=[^&]+/, 'key=***').slice(-46) + ' -> 200'); return r; }
     const err = await readError(r);
+    lg('HTTP', url.replace(/key=[^&]+/, 'key=***').slice(-46) + ' -> ' + err.status + ' ' + String(err.message).slice(0, 140));
     lastStatus = err.status; lastMsg = err.message;
     if (isQuotaMsg(err.status, err.message)) throw new GErr('quota', arFromStatus(err.status, err.message), err);
     if (isBusyMsg(err.status, err.message)) {
@@ -190,13 +232,16 @@ ${prayerRule}
 
 export async function generateScript({ key, model, opts }) {
   const models = [model, ...TEXT_MODELS.filter((m) => m !== model)];
+  const deadline = Date.now() + 100000;
   let last = null;
   for (const m of models) {
+    if (cancelled) throw new GErr('cancelled', 'اتلغى.');
+    if (Date.now() > deadline) break;
     try {
       const r = await postJSON(keyUrl(`/models/${m}:generateContent`, key), {
         contents: [{ role: 'user', parts: [{ text: scriptPrompt(opts) }] }],
         generationConfig: { temperature: 0.95, maxOutputTokens: 4096, responseMimeType: 'application/json', responseSchema: scriptSchema() },
-      }, 3);
+      }, 3, 45000);
       const j = await r.json();
       const txt = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');
       const clean = txt.trim().replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```\s*$/, '');
@@ -205,11 +250,13 @@ export async function generateScript({ key, model, opts }) {
       if (!data || !Array.isArray(data.scenes) || !data.scenes.length) throw new GErr('bad_json', 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.');
       return { data, model: m };
     } catch (e) {
-      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      lg('MODEL', m + ' failed: ' + ((e && e.message) || e));
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
       last = e;
     }
   }
-  throw new GErr('all_models', 'جوجل مشغول جدًا على كل الموديلات دلوقتي. استنى دقيقة وجرّب تاني — الشغل اللي عملته محفوظ.');
+  throw new GErr('all_models', 'جوجل مش راضي يكمّل دلوقتي.' + (last ? (' آخر رد: ' + friendly(last)) : '') + ' جرّب تاني بعد دقيقة — شغلك محفوظ.');
 }
 
 // ---------- religious-text check ----------
@@ -272,13 +319,15 @@ export async function synthesize({ key, text, voice, style, model, strict }) {
         input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: styles.length ? [{ type: 'speech_metadata', style }] : [] }] }],
         response_format: { type: 'audio', mime_type: 'audio/wav' },
         generation_config: { speech_config: [{ voice }] },
-      }, 3);
+      }, 2, 110000);
       const j = await r.json();
       const b64 = deepAudio(j);
       if (b64) return { blob: pcmToWav(b64ToBytes(b64)), model: m, api: 'interactions' };
       last = new GErr('empty_audio', 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.');
     } catch (e) {
-      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      lg('TTS', m + ' failed: ' + ((e && e.message) || e));
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
       last = e;
     }
   }
@@ -288,14 +337,14 @@ export async function synthesize({ key, text, voice, style, model, strict }) {
       const r = await postJSON(keyUrl(`/models/${m}:generateContent`, key), {
         contents: [{ parts: [{ text }] }],
         generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
-      }, 3);
+      }, 2, 110000);
       const j = await r.json();
       const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
       const inline = parts.map((p) => p.inlineData && p.inlineData.data).find(Boolean);
       if (inline) return { blob: pcmToWav(b64ToBytes(inline)), model: m, api: 'generateContent' };
       last = new GErr('empty_audio', 'جوجل رجّع رد من غير صوت. جرّب تاني أو غيّر الصوت.');
     } catch (e) {
-      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network')) throw e;
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
       last = e;
     }
   }
@@ -305,7 +354,7 @@ export async function synthesize({ key, text, voice, style, model, strict }) {
 // ---------- voices ----------
 export async function fetchVoices(key) {
   let r;
-  try { r = await fetch(keyUrl('/voices?page_size=1000', key), { headers: { 'Content-Type': 'application/json' } }); }
+  try { r = await fetchT(keyUrl('/voices?page_size=1000', key), { headers: { 'Content-Type': 'application/json' } }, 30000); }
   catch (e) { throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.'); }
   if (!r.ok) { const err = await readError(r); throw new GErr(isQuotaMsg(err.status, err.message) ? 'quota' : 'fatal', arFromStatus(err.status, err.message), err); }
   const j = await r.json();
@@ -318,6 +367,12 @@ export async function fetchVoices(key) {
     gender: (v.gender || '').toString(),
     desc: (v.description || '').toString(),
   })).filter((v) => v.id);
+}
+
+export async function ping() {
+  const t0 = Date.now();
+  const r = await fetchT(BASE + '/models?pageSize=1', { method: 'GET' }, 15000);
+  return { ms: Date.now() - t0, status: r.status };
 }
 
 export async function validateKey(key) {
