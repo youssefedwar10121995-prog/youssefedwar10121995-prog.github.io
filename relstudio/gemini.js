@@ -138,7 +138,7 @@ const isBusyMsg = (status, m) => [500, 502, 503, 504].includes(status) ||
 function arFromStatus(status, msg) {
   const m = String(msg || '');
   if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(m)) return 'المفتاح مش صحيح. راجع المفتاح في الإعدادات.';
-  if (isQuotaMsg(status, m)) return 'جوجل مشغول أو حصة المفتاح خلصت. هستنى شوية وأجرّب تاني.';
+  if (isQuotaMsg(status, m)) return 'المفتاح وصل حده المسموح. الحصة المجانية بتتجدد بعد منتصف الليل بتوقيت المحيط الهادي (حوالي ١٠ الصبح بتوقيت مصر). لو معاك مفتاح تاني من حساب جوجل تاني، ضيفه من الإعدادات.';
   if (isBusyMsg(status, m)) return 'جوجل عنده زحمة على الموديل دلوقتي. هستنى ثانية وأجرّب تاني.';
   if (status === 403) return 'جوجل رافض المفتاح ده. اتأكد إنه مفتاح Gemini من Google AI Studio ومفعّل عليه الاستخدام.';
   if (status === 404) return 'الموديل مش متاح على المفتاح ده.';
@@ -184,7 +184,17 @@ async function postJSON(url, body, tries = 3, ms = 45000) {
     const err = await readError(r);
     lg('HTTP', url.replace(/key=[^&]+/, 'key=***').slice(-46) + ' -> ' + err.status + ' ' + String(err.message).slice(0, 140));
     lastStatus = err.status; lastMsg = err.message;
-    if (isQuotaMsg(err.status, err.message)) throw new GErr('quota', arFromStatus(err.status, err.message), err);
+    if (isQuotaMsg(err.status, err.message)) {
+      if (i < tries - 1) {
+        let ra = 0; try { ra = Number(r.headers.get('retry-after') || 0); } catch (e) {}
+        const wait = ra > 0 ? Math.min(ra * 1000, 15000) : [2000, 5000, 10000][i] || 10000;
+        lg('429', 'retry in ' + wait + 'ms (attempt ' + (i + 1) + ')');
+        await sleep(wait);
+        lastStatus = err.status; lastMsg = err.message;
+        continue;
+      }
+      throw new GErr('quota', arFromStatus(err.status, err.message), err);
+    }
     if (isBusyMsg(err.status, err.message)) {
       if (i < tries - 1) {
         let ra = 0; try { ra = Number(r.headers.get('retry-after') || 0); } catch (e) {}
@@ -461,14 +471,66 @@ export async function diag(key) {
     try {
       const r = await fn();
       const m = r._meta || {};
-      out.push({ name: name, ok: true, ms: Date.now() - t0, status: r.status, via: m.via || '', connectMs: m.connectMs || 0 });
+      let raw = '';
+      if (r.status !== 200) {
+        try { const b = await r.text(); raw = (JSON.parse(b).error || {}).message || String(b).slice(0, 160); } catch (e) { raw = ''; }
+      }
+      out.push({ name: name, ok: r.status === 200, ms: Date.now() - t0, status: r.status, raw: raw, via: m.via || '', connectMs: m.connectMs || 0, err: r.status === 200 ? '' : arFromStatus(r.status, raw) });
     } catch (e) {
-      out.push({ name: name, ok: false, ms: Date.now() - t0, err: friendly(e), code: (e && e.code) || '' });
+      out.push({
+        name: name, ok: false, ms: Date.now() - t0,
+        status: (e && e.meta && e.meta.status) || 0,
+        raw: (e && e.meta && e.meta.message) || '',
+        err: friendly(e), code: (e && e.code) || '', via: '', connectMs: 0
+      });
     }
   };
   await run('قائمة الموديلات (GET)', () => httpDo('GET', keyUrl('/models?pageSize=1', key), {}, null, 12000));
-  await run('نص قصير: ' + TEXT_MODELS[0], () => postJSON(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 20000));
-  await run('نص قصير: ' + TEXT_MODELS[1], () => postJSON(keyUrl('/models/' + TEXT_MODELS[1] + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 20000));
+  let models = [];
+  try { models = await pickModels(key); } catch (e) { models = TEXT_MODELS.slice(); }
+  const tries = (models.length ? models : TEXT_MODELS).slice(0, 3);
+  for (const m of tries) {
+    await run('نص قصير: ' + m, () => postJSON(keyUrl('/models/' + m + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 25000));
+  }
+  return { rows: out, models: models.slice(0, 10), totalModels: models.length };
+}
+
+export async function listModels(key) {
+  const r = await httpDo('GET', keyUrl('/models?pageSize=1000', key), {}, null, 20000);
+  const body = await r.text();
+  let raw = '';
+  try { raw = (JSON.parse(body).error || {}).message || ''; } catch (e) { raw = String(body).slice(0, 200); }
+  if (r.status !== 200) return { status: r.status, raw: raw, models: [] };
+  let j = {};
+  try { j = JSON.parse(body); } catch (e) { j = {}; }
+  const all = j.models || [];
+  const usable = all.filter((m) => (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0)
+    .map((m) => String(m.name || '').replace(/^models\//, ''))
+    .filter((n) => n && !/embedding|aqa|imagen|veo|tts|image/i.test(n));
+  return { status: 200, raw: '', models: usable, total: all.length };
+}
+
+export async function pickModels(key) {
+  const cacheKey = 'rs_models_v1';
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+    if (c && c.day === day && c.models && c.models.length) return c.models;
+  } catch (e) { }
+  let found = [];
+  try {
+    const r = await listModels(key);
+    found = r.models || [];
+    lg('MODELS', 'list status=' + r.status + ' usable=' + found.length + (r.raw ? (' raw=' + r.raw.slice(0, 90)) : ''));
+  } catch (e) {
+    lg('MODELS', 'list failed: ' + ((e && e.message) || e));
+  }
+  if (!found.length) return TEXT_MODELS.slice();
+  const pref = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-flash-lite-latest'];
+  const out = [];
+  for (const p of pref) if (found.indexOf(p) >= 0) out.push(p);
+  for (const n of found) if (out.indexOf(n) < 0) out.push(n);
+  try { localStorage.setItem(cacheKey, JSON.stringify({ day: day, models: out })); } catch (e) { }
   return out;
 }
 
@@ -562,10 +624,12 @@ export function scenePrompt(o) {
     'ارجع JSON بس.';
 }
 
-export async function planScript({ key, model, opts }) {
-  const models = [model, ...TEXT_MODELS.filter((m) => m !== model)];
-  const deadline = Date.now() + 60000;
+export async function planScript({ key, model, models: chain, opts }) {
+  const base = (chain && chain.length) ? chain : TEXT_MODELS;
+  const models = model ? [model].concat(base.filter((m) => m !== model)) : base.slice();
+  const deadline = Date.now() + 90000;
   let last = null;
+  let quotaTried = false;
   for (const m of models) {
     if (cancelled) throw new GErr('cancelled', 'اتلغى.');
     if (Date.now() > deadline) break;
@@ -580,7 +644,8 @@ export async function planScript({ key, model, opts }) {
       return { data: data, model: m };
     } catch (e) {
       lg('PLAN', m + ' failed: ' + ((e && e.message) || e));
-      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'quota') { if (quotaTried) throw e; quotaTried = true; last = e; continue; }
+      if (e instanceof GErr && (e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
       if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
       last = e;
     }
@@ -588,9 +653,11 @@ export async function planScript({ key, model, opts }) {
   throw new GErr('all_models', 'جوجل مش راضي يكتب المخطط دلوقتي.' + (last ? (' آخر رد: ' + friendly(last)) : '') + ' جرّب تاني بعد دقيقة.');
 }
 
-export async function sceneDetail({ key, model, opts }) {
-  const models = [model, ...TEXT_MODELS.filter((m) => m !== model)].slice(0, 3);
+export async function sceneDetail({ key, model, models: chain, opts }) {
+  const base = (chain && chain.length) ? chain : TEXT_MODELS;
+  const models = (model ? [model].concat(base.filter((m) => m !== model)) : base.slice()).slice(0, 3);
   let last = null;
+  let quotaTried = false;
   for (const m of models) {
     if (cancelled) throw new GErr('cancelled', 'اتلغى.');
     try {
@@ -604,7 +671,8 @@ export async function sceneDetail({ key, model, opts }) {
       return { data: data, model: m };
     } catch (e) {
       lg('SCENE', m + ' failed: ' + ((e && e.message) || e));
-      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'quota') { if (quotaTried) throw e; quotaTried = true; last = e; continue; }
+      if (e instanceof GErr && (e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
       if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
       last = e;
     }

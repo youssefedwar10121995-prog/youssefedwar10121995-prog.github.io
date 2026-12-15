@@ -253,10 +253,14 @@ async function doScript(force) {
     }
   }
 
-  setStatus('الاتصال شغال. بيكتب المخطط...', '');
+  setStatus('الاتصال شغال. بيجيب الموديلات المتاحة على مفتاحك...', '');
+  let models = [];
+  try { models = await G.pickModels(activeKey()); } catch (e) { models = G.TEXT_MODELS.slice(); }
+  logev('MODELS', 'chain=' + models.slice(0, 6).join(',') + ' (total ' + models.length + ')');
+  setStatus('بيكتب المخطط...', '');
   let plan;
   try {
-    const r = await withKeys('text', (key) => G.planScript({ key: key, model: G.TEXT_MODELS[0], opts: opts }));
+    const r = await withKeys('text', (key) => G.planScript({ key: key, models: models, opts: opts }));
     plan = r.data;
   } catch (e) {
     S.busy = ''; S.busyAt = 0; render();
@@ -279,7 +283,7 @@ async function doScript(force) {
     setStatus('بيكتب تفاصيل المشهد ' + (i + 1) + ' من ' + p.scenes.length + '...', '');
     try {
       const r = await withKeys('text', (key) => G.sceneDetail({
-        key: key, model: G.TEXT_MODELS[0],
+        key: key, models: models,
         opts: {
           styleBible: p.style_bible, narration: sc.narration, onscreen: sc.onscreen,
           styleTokens: st.tokens, dialectPrompt: dialectPrompt,
@@ -952,12 +956,17 @@ document.addEventListener('click', async (ev) => {
     if (!activeKey()) { if (out) { out.textContent = 'حط مفتاح الأول عشان الاختبار يكون حقيقي.'; out.className = 'rs-status warn'; } return; }
     try {
       G.resetCancel();
-      const rows = await G.diag(activeKey());
-      logev('DIAG', JSON.stringify(rows).slice(0, 900));
+      const d = await G.diag(activeKey());
+      logev('DIAG', JSON.stringify(d.rows).slice(0, 1400));
       if (out) {
-        out.innerHTML = rows.map((r) => '<div>' + (r.ok ? '✓' : '✕') + ' ' + esc(r.name) + ' — ' + r.ms + ' مللي' +
-          (r.ok ? (' · رد ' + r.status + (r.via ? (' · ' + esc(r.via)) : '') + (r.connectMs ? (' · اتصال ' + r.connectMs + ' مللي') : '')) : (' · ' + esc(r.err || ''))) + '</div>').join('');
-        out.className = 'rs-status ' + (rows.every((r) => r.ok) ? 'ok' : 'warn');
+        const rows = d.rows.map((r) => '<div style="margin-top:4px">' + (r.ok ? '✓' : '✕') + ' ' + esc(r.name) + ' — ' + r.ms + ' مللي' +
+          (r.ok ? (' · رد 200' + (r.via ? (' · ' + esc(r.via)) : '') + (r.connectMs ? (' · اتصال ' + r.connectMs) : '')) :
+            (' · رد ' + (r.status || '؟') + (r.err ? (' · ' + esc(r.err)) : ''))) +
+          (r.raw ? '<div style="opacity:.7;font-size:11px;direction:ltr;text-align:left;margin-top:2px">' + esc(String(r.raw).slice(0, 180)) + '</div>' : '') +
+          '</div>').join('');
+        const mdl = '<div style="margin-top:8px">الموديلات المتاحة على مفتاحك: ' + (d.totalModels || 0) + (d.models && d.models.length ? (' — أولها: ' + esc(d.models.slice(0, 4).join('، '))) : ' — مفيش') + '</div>';
+        out.innerHTML = rows + mdl;
+        out.className = 'rs-status ' + (d.rows.every((r) => r.ok) ? 'ok' : 'warn');
       }
     } catch (e) {
       if (out) { out.textContent = G.friendly(e); out.className = 'rs-status err'; }
