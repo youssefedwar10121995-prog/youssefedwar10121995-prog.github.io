@@ -34,15 +34,86 @@ export function cancelAll() {
   inflight.clear();
 }
 
-async function fetchT(url, opts, ms) {
+function mkResp(status, text, meta) {
+  const m = meta || {};
+  return {
+    ok: status >= 200 && status < 300,
+    status: status,
+    _meta: m,
+    text: () => Promise.resolve(text || ''),
+    json: () => Promise.resolve(JSON.parse(text || '{}')),
+    headers: { get: (k) => (m.headers && m.headers[k.toLowerCase()]) || null }
+  };
+}
+
+let httpSeq = 0;
+const httpWait = new Map();
+export function nativeAvailable() { return !!(typeof window !== 'undefined' && window.AndroidBridge && window.AndroidBridge.httpRequest); }
+
+if (typeof window !== 'undefined') {
+  window.__rsHttpDone = function (id, r) {
+    const w = httpWait.get(id);
+    if (!w) return;
+    httpWait.delete(id);
+    clearTimeout(w.to);
+    try { w.resolve(mkResp((r && r.status) || 0, (r && r.body) || '', r || {})); }
+    catch (e) { w.reject(new GErr('network', 'رد غير مفهوم من الشبكة.')); }
+  };
+}
+
+function nativeCall(method, url, headers, body, ms) {
+  if (!nativeAvailable()) return null;
+  const B = window.AndroidBridge;
+  const id = 'h' + (++httpSeq) + 'x' + Date.now();
+  return new Promise((resolve, reject) => {
+    const limit = Math.max(3000, ms || 45000);
+    const to = setTimeout(() => {
+      httpWait.delete(id);
+      try { B.httpCancel(id); } catch (e) {}
+      reject(new GErr('timeout', 'جوجل ماردّش في ' + Math.round(limit / 1000) + ' ثانية من الشبكة دي.'));
+    }, limit + 6000);
+    httpWait.set(id, { resolve: resolve, reject: reject, to: to });
+    try {
+      B.httpRequest(id, method, url, JSON.stringify(headers || {}), body == null ? '' : String(body), limit);
+    } catch (e) {
+      clearTimeout(to);
+      httpWait.delete(id);
+      reject(new GErr('network', 'الواجهة الأصلية مش قادرة تفتح اتصال.'));
+    }
+  });
+}
+
+async function httpDo(method, url, headers, body, ms) {
   if (cancelled) throw new GErr('cancelled', 'اتلغى.');
   const limit = Math.max(3000, ms || 45000);
+  const nat = nativeCall(method, url, headers, body, limit);
+  if (nat) {
+    const r = await nat;
+    const m = r._meta || {};
+    lg('NET', method + ' native status=' + r.status + ' ms=' + (m.ms || '?') + ' conn=' + (m.connectMs || '?') + (m.error ? (' ERR ' + m.error + ' ' + (m.detail || '')) : ''));
+    if (m.error === 'timeout') throw new GErr('timeout', 'جوجل ماردّش في ' + Math.round(limit / 1000) + ' ثانية من الشبكة دي.');
+    if (m.error) {
+      const d = String(m.detail || '');
+      let why = 'خطأ شبكة غير معروف';
+      if (/onnect|imeout|unreachable|EHOSTUNREACH|ENETUNREACH/i.test(d)) why = 'الاتصال اتقطع قبل ما يوصل لجوجل';
+      else if (/SSL|TLS|certificate|Cert/i.test(d)) why = 'مشكلة في تأمين الاتصال';
+      else if (/nknownHost|DNS/i.test(d)) why = 'اسم السيرفر مش بيتحل (DNS)';
+      lg('NET', 'detail=' + d.slice(0, 160));
+      throw new GErr('network', 'مفيش اتصال بجوجل من الشبكة دي — ' + why + '.');
+    }
+    return r;
+  }
   const ctl = new AbortController();
   inflight.add(ctl);
   const id = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, limit);
   try {
-    const o = Object.assign({}, opts || {}, { signal: ctl.signal });
-    return await fetch(url, o);
+    const o = { method: method, headers: headers || {}, signal: ctl.signal };
+    if (body != null) o.body = String(body);
+    const t0 = Date.now();
+    const res = await fetch(url, o);
+    const txt = await res.text();
+    lg('NET', method + ' fetch status=' + res.status + ' ms=' + (Date.now() - t0));
+    return mkResp(res.status, txt, { via: 'fetch', headers: { 'retry-after': res.headers.get('retry-after') } });
   } catch (e) {
     if (cancelled) throw new GErr('cancelled', 'اتلغى.');
     if (e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')))) {
@@ -54,6 +125,7 @@ async function fetchT(url, opts, ms) {
     inflight.delete(ctl);
   }
 }
+
 
 export class GErr extends Error {
   constructor(code, ar, meta) { super(ar); this.name = 'GErr'; this.code = code; this.ar = ar; this.meta = meta || {}; }
@@ -102,7 +174,7 @@ async function postJSON(url, body, tries = 3, ms = 45000) {
     if (cancelled) throw new GErr('cancelled', 'اتلغى.');
     let r;
     try {
-      r = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, ms);
+      r = await httpDo('POST', url, { 'Content-Type': 'application/json' }, JSON.stringify(body), ms);
     } catch (e) {
       if (e && (e.code === 'timeout' || e.code === 'cancelled')) throw e;
       if (i < tries - 1) { await sleep(700 * Math.pow(2, i)); continue; }
@@ -354,7 +426,7 @@ export async function synthesize({ key, text, voice, style, model, strict }) {
 // ---------- voices ----------
 export async function fetchVoices(key) {
   let r;
-  try { r = await fetchT(keyUrl('/voices?page_size=1000', key), { headers: { 'Content-Type': 'application/json' } }, 30000); }
+  try { r = await httpDo('GET', keyUrl('/voices?page_size=1000', key), {}, null, 30000); }
   catch (e) { throw new GErr('network', 'مفيش اتصال بجوجل. اتأكد من النت وجرّب تاني.'); }
   if (!r.ok) { const err = await readError(r); throw new GErr(isQuotaMsg(err.status, err.message) ? 'quota' : 'fatal', arFromStatus(err.status, err.message), err); }
   const j = await r.json();
@@ -371,8 +443,173 @@ export async function fetchVoices(key) {
 
 export async function ping() {
   const t0 = Date.now();
-  const r = await fetchT(BASE + '/models?pageSize=1', { method: 'GET' }, 15000);
+  const r = await httpDo('GET', BASE + '/models?pageSize=1', {}, null, 15000);
   return { ms: Date.now() - t0, status: r.status };
+}
+
+// نداء تحقق سريع قبل أي شغل: أي رد HTTP معناه الشبكة شغالة، والمهلة القصيرة تكشف الانقطاع فورًا.
+export async function preflight(key, ms) {
+  const t0 = Date.now();
+  const r = await httpDo('GET', keyUrl('/models?pageSize=1', key), {}, null, ms || 12000);
+  return { status: r.status, ms: Date.now() - t0, via: (r._meta && r._meta.via) || 'fetch', connectMs: (r._meta && r._meta.connectMs) || 0 };
+}
+
+export async function diag(key) {
+  const out = [];
+  const run = async (name, fn) => {
+    const t0 = Date.now();
+    try {
+      const r = await fn();
+      const m = r._meta || {};
+      out.push({ name: name, ok: true, ms: Date.now() - t0, status: r.status, via: m.via || '', connectMs: m.connectMs || 0 });
+    } catch (e) {
+      out.push({ name: name, ok: false, ms: Date.now() - t0, err: friendly(e), code: (e && e.code) || '' });
+    }
+  };
+  await run('قائمة الموديلات (GET)', () => httpDo('GET', keyUrl('/models?pageSize=1', key), {}, null, 12000));
+  await run('نص قصير: ' + TEXT_MODELS[0], () => postJSON(keyUrl('/models/' + TEXT_MODELS[0] + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 20000));
+  await run('نص قصير: ' + TEXT_MODELS[1], () => postJSON(keyUrl('/models/' + TEXT_MODELS[1] + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 20000));
+  return out;
+}
+
+function pickJSON(j) {
+  const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || '').join('');
+  const clean = txt.trim().replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```\s*$/, '');
+  try { return JSON.parse(clean); } catch (e) {
+    const m2 = clean.match(/\{[\s\S]*\}/);
+    if (m2) { try { return JSON.parse(m2[0]); } catch (e2) { } }
+    return null;
+  }
+}
+
+export function planSchema() {
+  return {
+    type: 'object',
+    properties: {
+      hook: { type: 'string' },
+      title: { type: 'string' },
+      description: { type: 'string' },
+      hashtags: { type: 'string' },
+      style_bible: { type: 'string' },
+      scenes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            narration: { type: 'string' },
+            onscreen: { type: 'string' },
+            is_prayer: { type: 'boolean' }
+          },
+          required: ['narration', 'onscreen', 'is_prayer']
+        }
+      }
+    },
+    required: ['hook', 'title', 'description', 'hashtags', 'style_bible', 'scenes']
+  };
+}
+
+export function sceneSchema() {
+  return {
+    type: 'object',
+    properties: {
+      image_prompt: { type: 'string' },
+      chunks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { text: { type: 'string' }, translation: { type: 'string' } },
+          required: ['text', 'translation']
+        }
+      }
+    },
+    required: ['image_prompt', 'chunks']
+  };
+}
+
+export function planPrompt(o) {
+  const { topic, dialectPrompt, sceneCount, seconds, format, translation, translationName, topicType, tone } = o;
+  const ratio = format === 'vertical' ? '9:16 vertical' : format === 'square' ? '1:1 square' : '16:9 horizontal';
+  const tr = translation && translation !== 'none' ? ('ترجمة ' + (translationName || 'إنجليزية')) : 'بدون ترجمة (سيب translation فاضي)';
+  const typeRule = TOPIC_TYPES[topicType] || TOPIC_TYPES.general;
+  const toneRule = tone ? ('نبرة الكلام: ' + tone + '.') : '';
+  const prayerRule = topicType === 'religious' ? 'آخر مشهد يكون دعاء قصير ختامي، وحدد "is_prayer": true عليه فقط.' : 'آخر مشهد يكون خلاصة أو دعوة للخطوة الجاية، ومن غير أي دعاء.';
+  return 'انت كاتب سكربتات محترف لفيديوهات قصيرة على السوشيال ميديا.\n' +
+    'نوع الفيديو: ' + typeRule + ' ' + toneRule + '\n' +
+    'اكتب باللهجة: ' + dialectPrompt + '. ممنوع الفصحى إلا لو اللهجة المطلوبة فصحى.\n\n' +
+    'الموضوع: ' + topic + '\n' +
+    'النوع: فيديو ' + ratio + '، مدته حوالي ' + seconds + ' ثانية، عدد المشاهد ' + sceneCount + '.\n' +
+    'الترجمة المطلوبة: ' + tr + '.\n\n' +
+    'قواعد إلزامية:\n' +
+    '1) أول جملة في أول مشهد = هوك قوي جدًا في أول ٣ ثواني. ممنوع أي مقدمة ترحيب.\n' +
+    '2) كل مشهد: "narration" جملة أو جملتين قصار (٨–١٤ كلمة) منطوقة باللهجة، طبيعية زي الكلام.\n' +
+    '3) "onscreen": ٢–٥ كلمات قوية تظهر على الشاشة بنفس اللهجة.\n' +
+    '4) "style_bible": فقرة إنجليزية واحدة (٤٠–٦٠ كلمة) فيها وصف ثابت لا يتغير: الشخصيات (السن، الشكل، الشعر، الملابس)، والحقبة، والمكان، والبالتة اللونية، ونوع الإضاءة، والكاميرا.\n' +
+    '5) ' + prayerRule + '\n' +
+    '6) title و description بالعربي، و hashtags بسيطة (٤–٦ هاشتاجات).\n' +
+    'ارجع JSON بس، بدون أي كلام حواليه.';
+}
+
+export function scenePrompt(o) {
+  const { styleBible, narration, onscreen, styleTokens, dialectPrompt, translation, translationName } = o;
+  const tr = translation && translation !== 'none' ? ('ترجمة ' + (translationName || 'إنجليزية')) : 'بدون ترجمة (سيبه "")';
+  return 'عندك مشهد واحد من فيديو. اكتب لي حاجتين بس، JSON بس بدون كلام حواليه.\n\n' +
+    'وصف العالم الثابت (style bible) — لازم يتكرر حرفيًا في أول البرومبت: ' + styleBible + '\n\n' +
+    'كلام الراوي في المشهد: ' + narration + '\n' +
+    'النص اللي على الشاشة: ' + onscreen + '\n' +
+    'اللهجة: ' + dialectPrompt + '\n\n' +
+    '1) "image_prompt": بالإنجليزية، ٥٥–٨٥ كلمة، بالترتيب: (أ) نفس وصف العالم من style bible حرفيًا، (ب) الحدث بالتفصيل المطابق لكلام الراوي بالحرف، (ج) المكان والخلفية بتفاصيل، (د) التكوين وزاوية الكاميرا والعدسة، (هـ) الإضاءة والبالتة، (و) ' + styleTokens + '. ممنوع نص أو حروف أو لوجو أو علامة مائية داخل الصورة. ممنوع وصف عام؛ لازم تفاصيل محددة تقدر ترسمها.\n' +
+    '2) "chunks": قسّم كلام الراوي لمقاطع ٣–٦ كلمات، لكل مقطع "text" (بنفس اللهجة) و"translation" (' + tr + ').\n' +
+    'ارجع JSON بس.';
+}
+
+export async function planScript({ key, model, opts }) {
+  const models = [model, ...TEXT_MODELS.filter((m) => m !== model)];
+  const deadline = Date.now() + 60000;
+  let last = null;
+  for (const m of models) {
+    if (cancelled) throw new GErr('cancelled', 'اتلغى.');
+    if (Date.now() > deadline) break;
+    try {
+      const r = await postJSON(keyUrl('/models/' + m + ':generateContent', key), {
+        contents: [{ role: 'user', parts: [{ text: planPrompt(opts) }] }],
+        generationConfig: { temperature: 0.95, maxOutputTokens: 2048, responseMimeType: 'application/json', responseSchema: planSchema() }
+      }, 2, 40000);
+      const j = await r.json();
+      const data = pickJSON(j);
+      if (!data || !Array.isArray(data.scenes) || !data.scenes.length) throw new GErr('bad_json', 'رد جوجل جه مش مفهوم. جرّب تضغط الزرار تاني.');
+      return { data: data, model: m };
+    } catch (e) {
+      lg('PLAN', m + ' failed: ' + ((e && e.message) || e));
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
+      last = e;
+    }
+  }
+  throw new GErr('all_models', 'جوجل مش راضي يكتب المخطط دلوقتي.' + (last ? (' آخر رد: ' + friendly(last)) : '') + ' جرّب تاني بعد دقيقة.');
+}
+
+export async function sceneDetail({ key, model, opts }) {
+  const models = [model, ...TEXT_MODELS.filter((m) => m !== model)].slice(0, 3);
+  let last = null;
+  for (const m of models) {
+    if (cancelled) throw new GErr('cancelled', 'اتلغى.');
+    try {
+      const r = await postJSON(keyUrl('/models/' + m + ':generateContent', key), {
+        contents: [{ role: 'user', parts: [{ text: scenePrompt(opts) }] }],
+        generationConfig: { temperature: 0.9, maxOutputTokens: 1024, responseMimeType: 'application/json', responseSchema: sceneSchema() }
+      }, 1, 40000);
+      const j = await r.json();
+      const data = pickJSON(j);
+      if (!data || !data.image_prompt) throw new GErr('bad_json', 'رد جوجل جه مش مفهوم.');
+      return { data: data, model: m };
+    } catch (e) {
+      lg('SCENE', m + ' failed: ' + ((e && e.message) || e));
+      if (e instanceof GErr && (e.code === 'quota' || e.code === 'network' || e.code === 'timeout' || e.code === 'cancelled')) throw e;
+      if (e instanceof GErr && e.code === 'fatal' && e.meta && (e.meta.status === 400 || e.meta.status === 401 || e.meta.status === 403)) throw e;
+      last = e;
+    }
+  }
+  throw last || new GErr('all_models', 'المشهد مش راضي يتكتب دلوقتي.');
 }
 
 export async function validateKey(key) {

@@ -222,41 +222,85 @@ function dialectForLang(lang) {
 }
 
 // ---------- actions ----------
-async function doScript() {
+async function doScript(force) {
   if (!activeKey()) { setStatus('ضيف مفتاح جوجل الأول من الإعدادات.', 'err'); return; }
   const p = S.project;
   if (!p.topic.trim()) { setStatus('اكتب الموضوع الأول.', 'err'); return; }
-  busy('script'); setStatus('بيكتب السكربت والمشاهد...', '');
-  try {
-    const st = styleOf(p.styleId);
-    const sceneCount = Math.max(4, Math.min(16, Math.round(p.seconds / 6)));
-    const d = dialectForLang(p.lang);
-    const dialectPrompt = d ? d.prompt : 'اللغة المختارة';
-    const { data, model } = await withKeys('text', (key) => G.generateScript({
-      key,
-      model: G.TEXT_MODELS[0],
-      opts: {
-        topic: p.topic.trim(), dialectPrompt: dialectPrompt + '. ' + scriptLanguageRule(p.lang),
-        sceneCount, seconds: p.seconds, format: primaryFormat(p), styleTokens: st.tokens,
-        translation: p.text.translation,
-        translationName: (TRANSLATIONS_FULL.find((x) => x.id === p.text.translation) || {}).code || '',
-        topicType: p.topicType, tone: p.tone || '',
-      },
-    }));
-    p.hook = data.hook || '';
-    p.style_bible = data.style_bible || '';
-    p.scenes = (data.scenes || []).map((s, i) => ({
-      i, narration: s.narration || '', onscreen: s.onscreen || '', prompt: s.image_prompt || '',
-      chunks: (s.chunks || []).filter((c) => c && c.text),
-      isPrayer: !!s.is_prayer, hasAudio: false, mediaKind: 'none',
-    }));
-    p.meta = { title: data.title || '', description: data.description || '', hashtags: data.hashtags || '' };
-    saveProject(); render();
-    setStatus('تم. السكربت ' + p.scenes.length + ' مشهد.', 'ok');
-  } catch (e) { setStatus(G.friendly(e), 'err'); }
-  S.busy = ''; render();
-}
+  G.resetCancel();
+  S.offerForce = false;
+  const st = styleOf(p.styleId);
+  const sceneCount = Math.max(4, Math.min(16, Math.round(p.seconds / 6)));
+  const d = dialectForLang(p.lang);
+  const dialectPrompt = d ? d.prompt : 'اللغة المختارة';
+  const translationName = (TRANSLATIONS_FULL.find((x) => x.id === p.text.translation) || {}).code || '';
+  const opts = {
+    topic: p.topic.trim(), dialectPrompt: dialectPrompt + '. ' + scriptLanguageRule(p.lang),
+    sceneCount: sceneCount, seconds: p.seconds, format: primaryFormat(p), styleTokens: st.tokens,
+    translation: p.text.translation, translationName: translationName, topicType: p.topicType, tone: p.tone || '',
+  };
 
+  busy('script');
+  if (!force) {
+    setStatus('بيفحص الاتصال بجوجل...', '');
+    try {
+      const pf = await G.preflight(activeKey(), 12000);
+      logev('PRE', 'status=' + pf.status + ' ms=' + pf.ms + ' via=' + pf.via + ' conn=' + pf.connectMs);
+      if (!pf.status) throw new Error('no status');
+    } catch (e) {
+      S.busy = ''; S.busyAt = 0; S.offerForce = true; render();
+      setStatus('جوجل مش موصول من الشبكة اللي انت عليها. جرّب الواي فاي بدل البيانات، أو دوس «جرّب على أي حال». (' + G.friendly(e) + ')', 'err');
+      return;
+    }
+  }
+
+  setStatus('الاتصال شغال. بيكتب المخطط...', '');
+  let plan;
+  try {
+    const r = await withKeys('text', (key) => G.planScript({ key: key, model: G.TEXT_MODELS[0], opts: opts }));
+    plan = r.data;
+  } catch (e) {
+    S.busy = ''; S.busyAt = 0; render();
+    setStatus(G.friendly(e), 'err');
+    return;
+  }
+  p.hook = plan.hook || '';
+  p.style_bible = plan.style_bible || '';
+  p.scenes = (plan.scenes || []).map((x, i) => ({
+    i: i, narration: x.narration || '', onscreen: x.onscreen || '', prompt: '',
+    chunks: [], isPrayer: !!x.is_prayer, hasAudio: false, mediaKind: 'none',
+  }));
+  p.meta = { title: plan.title || '', description: plan.description || '', hashtags: plan.hashtags || '' };
+  saveProject(); render();
+
+  let okN = 0, failN = 0, stopped = false;
+  for (let i = 0; i < p.scenes.length; i++) {
+    const sc = p.scenes[i];
+    if (G.wasCancelled()) { stopped = true; break; }
+    setStatus('بيكتب تفاصيل المشهد ' + (i + 1) + ' من ' + p.scenes.length + '...', '');
+    try {
+      const r = await withKeys('text', (key) => G.sceneDetail({
+        key: key, model: G.TEXT_MODELS[0],
+        opts: {
+          styleBible: p.style_bible, narration: sc.narration, onscreen: sc.onscreen,
+          styleTokens: st.tokens, dialectPrompt: dialectPrompt,
+          translation: p.text.translation, translationName: translationName,
+        },
+      }));
+      sc.prompt = r.data.image_prompt || '';
+      sc.chunks = (r.data.chunks || []).filter((c) => c && c.text);
+      okN++;
+    } catch (e) {
+      if (e && e.code === 'cancelled') { stopped = true; break; }
+      failN++;
+      logev('SCENE', 'مشهد ' + (i + 1) + ' فشل: ' + ((e && e.message) || e));
+    }
+    saveProject(); render();
+  }
+  S.busy = ''; S.busyAt = 0; render();
+  if (stopped) { setStatus('اتلغى. اللي اتكتب لحد دلوقتي محفوظ.', 'warn'); return; }
+  if (failN) setStatus('اتكتب السكربت: ' + okN + ' مشهد كامل، و' + failN + ' مشهد من غير برومبت صورة. اضغط «ولّد صورة» على المشهد الناقص.', 'warn');
+  else setStatus('تم. السكربت ' + p.scenes.length + ' مشهد، وكل برومبتات الصور جاهزة.', 'ok');
+}
 async function doReview() {
   const p = S.project;
   if (!p.scenes.length) return;
@@ -420,6 +464,7 @@ function videoView() {
     </div>
     <div class="rs-hr"></div>
     ${!activeKey() ? '<button class="rs-btn2" data-act="tab" data-id="settings" style="border-color:#5a3a1a">ناقص مفتاح جوجل — اضغط هنا وحط المفتاح، وبعدها اكتب السكربت</button>' : `<button class="rs-btn" data-act="script" ${S.busy ? 'disabled' : ''}>${p.scenes.length ? 'اكتب السكربت تاني' : 'اكتب السكربت والمشاهد'}</button>`}
+    ${S.offerForce ? '<button class="rs-btn2" data-act="scriptforce" style="margin-top:8px;border-color:#5a3a1a">جرّب على أي حال (بياخد وقت أطول)</button>' : ''}
     <div id="rs-status" class="rs-status ${S.status.kind || ''}">${esc(S.status.text)}</div>
     ${S.busy === 'script' ? '<div class="rs-bar"><i style="width:35%"></i></div>' : ''}
   </div>
@@ -904,17 +949,18 @@ document.addEventListener('click', async (ev) => {
   if (act === 'nettest') {
     const out = $('#rs-test');
     if (out) { out.textContent = 'بيختبر الاتصال بجوجل...'; out.className = 'rs-status'; }
-    const t0 = Date.now();
+    if (!activeKey()) { if (out) { out.textContent = 'حط مفتاح الأول عشان الاختبار يكون حقيقي.'; out.className = 'rs-status warn'; } return; }
     try {
       G.resetCancel();
-      const r = await G.ping();
-      const ms = Date.now() - t0;
-      logev('PING', 'status=' + r.status + ' in ' + ms + 'ms');
-      if (out) { out.textContent = 'الاتصال بجوجل شغال (' + ms + ' مللي ثانية، رد ' + r.status + ').'; out.className = 'rs-status ok'; }
+      const rows = await G.diag(activeKey());
+      logev('DIAG', JSON.stringify(rows).slice(0, 900));
+      if (out) {
+        out.innerHTML = rows.map((r) => '<div>' + (r.ok ? '✓' : '✕') + ' ' + esc(r.name) + ' — ' + r.ms + ' مللي' +
+          (r.ok ? (' · رد ' + r.status + (r.via ? (' · ' + esc(r.via)) : '') + (r.connectMs ? (' · اتصال ' + r.connectMs + ' مللي') : '')) : (' · ' + esc(r.err || ''))) + '</div>').join('');
+        out.className = 'rs-status ' + (rows.every((r) => r.ok) ? 'ok' : 'warn');
+      }
     } catch (e) {
-      const ms = Date.now() - t0;
-      logev('PING', 'fail in ' + ms + 'ms: ' + ((e && e.message) || e));
-      if (out) { out.textContent = 'الاتصال فشل بعد ' + Math.round(ms / 1000) + ' ثانية: ' + G.friendly(e); out.className = 'rs-status err'; }
+      if (out) { out.textContent = G.friendly(e); out.className = 'rs-status err'; }
     }
     return;
   }
@@ -932,7 +978,8 @@ document.addEventListener('click', async (ev) => {
   if (act === 'rhythm') { S.project.rhythm = el.dataset.id; saveProject(); render(); return; }
   if (act === 'voice') { S.project.voice = el.dataset.id; S.project.voiceLabel = el.dataset.label || el.dataset.id; saveProject(); render(); return; }
   if (act === 'textmode') { S.project.text.mode = el.dataset.id; saveProject(); render(); return; }
-  if (act === 'script') { G.resetCancel(); await doScript(); return; }
+  if (act === 'script') { G.resetCancel(); await doScript(false); return; }
+  if (act === 'scriptforce') { G.resetCancel(); await doScript(true); return; }
   if (act === 'review') { G.resetCancel(); await doReview(); return; }
   if (act === 'audio') { G.resetCancel(); await doAudio(); return; }
   if (act === 'render') { G.resetCancel(); await doRender(); return; }
