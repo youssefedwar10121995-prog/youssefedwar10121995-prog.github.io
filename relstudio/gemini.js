@@ -482,7 +482,7 @@ export async function diag(key) {
   try { models = await pickModels(key); } catch (e) { models = TEXT_MODELS.slice(); }
   const tries = (models.length ? models : TEXT_MODELS).slice(0, 3);
   for (const m of tries) {
-    await run('نص قصير: ' + m, () => postJSON(keyUrl('/models/' + m + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 25000));
+    await run('نص قصير: ' + m, () => postJSON(keyUrl('/models/' + m + ':generateContent', key), { contents: [{ parts: [{ text: 'قل: تمام' }] }], generationConfig: { maxOutputTokens: 8 } }, 1, 12000));
   }
   return { rows: out, models: models.slice(0, 10), totalModels: models.length };
 }
@@ -503,7 +503,7 @@ export async function listModels(key) {
 }
 
 export async function pickTTS(key) {
-  const cacheKey = 'rs_tts_v1';
+  const cacheKey = 'rs_tts_v2';
   const day = new Date().toISOString().slice(0, 10);
   try {
     const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
@@ -528,7 +528,7 @@ export async function pickTTS(key) {
 }
 
 export async function pickModels(key) {
-  const cacheKey = 'rs_models_v1';
+  const cacheKey = 'rs_models_v2';
   const day = new Date().toISOString().slice(0, 10);
   try {
     const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
