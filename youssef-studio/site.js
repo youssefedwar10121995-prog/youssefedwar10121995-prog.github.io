@@ -100,6 +100,11 @@ function initGallery(){
 var linksPromise=null;
 function loadLinks(){if(!linksPromise){linksPromise=fetch(ROOT+'data/payhip-links.json',{cache:'no-cache'}).then(function(r){return r.ok?r.json():{};}).catch(function(){return {};});}return linksPromise;}
 function safePayhip(u){try{var x=new URL(String(u||'').trim());if(x.protocol!=='https:')return '';var h=x.hostname.toLowerCase();if(h==='payhip.com'||h==='www.payhip.com'||/\.payhip\.com$/.test(h))return x.href;}catch(e){}return '';}
+function addSchema(o){try{var s=document.createElement('script');s.type='application/ld+json';s.textContent=JSON.stringify(o);document.head.appendChild(s);}catch(e){}}
+function absURL(p){try{return new URL(p,location.href).href;}catch(e){return '';}}
+function pageDesc(){var m=document.querySelector('meta[name="description"]');return m?(m.getAttribute('content')||''):'';}
+function pageImg(){var i=document.querySelector('figure img')||document.querySelector('img');return i?absURL(i.getAttribute('src')||''):'';}
+function offerSchema(name,sku,url,cur,prices){try{var ps=(prices||[]).filter(function(n){return isFinite(n)&&n>0;});if(!ps.length||!url)return;var lo=Math.min.apply(null,ps),hi=Math.max.apply(null,ps);var o={"@context":"https://schema.org","@type":"Product","name":name,"sku":sku,"description":pageDesc(),"brand":{"@type":"Brand","name":"Youssef Edwar Studio"},"offers":{"@type":"AggregateOffer","lowPrice":lo,"highPrice":hi,"priceCurrency":cur,"offerCount":ps.length,"availability":"https://schema.org/InStock","url":url}};var im=pageImg();if(im)o.image=[im];addSchema(o);}catch(e){}}
 function initBuy(photoFromPage){
  var box=$('#buy');if(!box)return;
  Promise.all([loadStore(),loadLinks()]).then(function(res){
@@ -116,6 +121,7 @@ function initBuy(photoFromPage){
   var url=safePayhip(links[photo.id]);
   var wrap=el('div');
   if(url){
+   offerSchema(photo.title,'photo-'+photo.id,url,cur,store.licences.map(function(l){return priceFor(store,photo,l);}));
    wrap.appendChild(el('a',{class:'btn',style:'display:block',href:url,target:'_blank',rel:'noopener noreferrer',text:'License this photo on Payhip'}));
    wrap.appendChild(el('p',{style:'font-size:.9rem;color:var(--muted);margin-top:10px',text:'You choose your licence and complete the purchase on Payhip, a separate service that handles payment and delivery of the file. Nothing is bought or delivered on this website.'}));
   }else{
@@ -181,6 +187,7 @@ function initDesignBuy(){
   var url=safePayhip(links[d.slug]);
   var wrap=el('div');
   if(url){
+   offerSchema(d.title,'design-'+d.id,url,cur,store.licences.map(function(l){return Number(l.price);}));
    wrap.appendChild(el('a',{class:'btn',style:'display:block',href:url,target:'_blank',rel:'noopener noreferrer',text:'License this design on Payhip'}));
    wrap.appendChild(el('p',{style:'font-size:.9rem;color:var(--muted);margin-top:10px',text:'You choose your licence and complete the purchase on Payhip, a separate service that handles payment and delivery of the files. Nothing is bought or delivered on this website.'}));
   }else{
@@ -202,3 +209,4 @@ else if(PAGE==='design')initDesignBuy();
 else if(PAGE==='photo-dyn')initDynPhoto();
 else if(PAGE==='magazine')initMag();
 })();
+
