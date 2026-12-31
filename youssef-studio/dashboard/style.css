@@ -57,3 +57,5 @@ progress{flex:1;height:22px}
 .lock-card{width:100%;max-width:380px;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:26px;text-align:center}
 .lock-card input{text-align:center;font-size:22px;letter-spacing:6px;margin:14px 0}
 .lock-card .btn{width:100%}
+.list h3{margin:18px 0 4px}
+textarea[readonly]{opacity:.92}
