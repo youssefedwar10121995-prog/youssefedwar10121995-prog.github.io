@@ -1,106 +1,3 @@
-function postVariants(platform,i,lang,storeLink){
-  const base=postText(platform,i,lang,storeLink);
-  const title=i.title||cleanName(i.name)||'Photo', link=i.payhip||storeLink||'';
-  const tags=(i.hashtags||itemTags(i).slice(0,8).map(x=>'#'+x.replace(/\s+/g,'_')).join(' '));
-  const limit=(PLATFORMS[platform]||{}).limit||2200;
-  const cut=s=>s.length>limit?s.slice(0,limit-1)+'…':s;
-  const v2=lang==='ar'
-    ?cut('✨ جديد في المتجر: '+title+'\nمتاح الآن للشراء والتحميل الفوري.'+(link?'\n🛒 '+link:'')+'\n'+tags)
-    :cut('✨ New in the store: '+title+'\nAvailable now for instant download.'+(link?'\n🛒 '+link:'')+'\n'+tags);
-  const v3=lang==='ar'
-    ?cut(title+' 📸\nلو بتدور على صورة مميزة لمشروعك أو منشورك الجاي، دي اختيارك.'+(link?'\nللشراء: '+link:'')+'\n'+tags)
-    :cut(title+' 📸\nLooking for a standout image for your next project or post? This is it.'+(link?'\nGet it: '+link:'')+'\n'+tags);
-  return [base,v2,v3];
-}
-const CAMPAIGN_TEMPLATES=[
- {key:'christmas',nameAr:'حملة عيد الميلاد',nameEn:'Christmas campaign',match:i=>itemText(i).includes('christmas')||i.category==='christmas'},
- {key:'newyear',nameAr:'حملة رأس السنة',nameEn:'New Year campaign',match:i=>/new year|celebration|party|fireworks/.test(itemText(i))},
- {key:'wedding',nameAr:'حملة الزفاف',nameEn:'Wedding campaign',match:i=>i.category==='bridal'||/wedding|bride/.test(itemText(i))},
- {key:'beauty',nameAr:'حملة الجمال والعناية',nameEn:'Beauty & care campaign',match:i=>['makeup','skincare','hair','nails'].includes(i.category)},
- {key:'jewelry',nameAr:'حملة المجوهرات',nameEn:'Jewelry campaign',match:i=>i.category==='jewelry'||/jewelry|gold|diamond/.test(itemText(i))},
- {key:'seasonal',nameAr:'حملة التصاميم الموسمية',nameEn:'Seasonal designs campaign',match:i=>i.source==='design'}
-];
-function campaignFromTemplate(tpl,items,now){
-  const matched=items.filter(tpl.match);
-  const ranked=matched.map(i=>({i,s:analyzeItem(i,now).score})).sort((a,b)=>b.s-a.s);
-  return {templateKey:tpl.key,matched:matched.length,ids:ranked.slice(0,50).map(x=>x.i.id)};
-}
-function qualityCheck(items){
-  const issues=[]; const titleSeen={}, slugSeen={};
-  for(const i of items){
-    const tags=itemTags(i).map(s=>s.toLowerCase());
-    const dupKw=tags.filter((x,idx)=>tags.indexOf(x)!==idx);
-    if(!(i.title||'').trim())issues.push({id:i.id,kind:'empty-title'});
-    if((i.description||'').trim().length<20)issues.push({id:i.id,kind:'short-description'});
-    if(dupKw.length)issues.push({id:i.id,kind:'duplicate-keywords',detail:[...new Set(dupKw)].join(', ')});
-    if(!i.payhip||!isPayhipLink(i.payhip))issues.push({id:i.id,kind:'missing-link'});
-    if(!i.thumb&&!i.preview)issues.push({id:i.id,kind:'no-preview'});
-    if(!i.category)issues.push({id:i.id,kind:'no-category'});
-    const tk=(i.title||'').trim().toLowerCase();
-    if(tk){if(titleSeen[tk])issues.push({id:i.id,kind:'duplicate-title',detail:titleSeen[tk]});else titleSeen[tk]=i.id;}
-    if(i.slug){if(slugSeen[i.slug])issues.push({id:i.id,kind:'duplicate-slug',detail:slugSeen[i.slug]});else slugSeen[i.slug]=i.id;}
-  }
-  const byKind={};issues.forEach(x=>byKind[x.kind]=(byKind[x.kind]||0)+1);
-  return {issues,byKind,affected:new Set(issues.map(x=>x.id)).size,total:items.length};
-}
-function safeQualityFix(i){
-  const before=JSON.stringify({keywords:i.keywords,hashtags:i.hashtags,title:i.title});
-  const seen=new Set();
-  i.keywords=itemTags(i).filter(x=>{const k=x.toLowerCase();if(seen.has(k))return false;seen.add(k);return true;}).join(', ');
-  const hs=new Set();
-  i.hashtags=String(i.hashtags||'').split(/\s+/).filter(x=>{if(!x||hs.has(x.toLowerCase()))return false;hs.add(x.toLowerCase());return true;}).join(' ');
-  i.title=String(i.title||'').replace(/\s+/g,' ').trim();
-  return JSON.stringify({keywords:i.keywords,hashtags:i.hashtags,title:i.title})!==before;
-}
-function salesStats(sales,expenses,items,campaigns){
-  const total=sales.reduce((s,x)=>s+(+x.amount||0),0);
-  const expTotal=(expenses||[]).reduce((s,x)=>s+(+x.amount||0),0);
-  const byProduct={},byMonth={},byCampaign={};
-  for(const s of sales){
-    const pid=s.productId||'unmatched';
-    byProduct[pid]=(byProduct[pid]||{count:0,revenue:0});
-    byProduct[pid].count+=+s.qty||1;byProduct[pid].revenue+=+s.amount||0;
-    const mk=String(s.date||'').slice(0,7)||'unknown';
-    byMonth[mk]=(byMonth[mk]||0)+(+s.amount||0);
-    const ck=s.campaignId||'none';
-    byCampaign[ck]=(byCampaign[ck]||{count:0,revenue:0});
-    byCampaign[ck].count+=+s.qty||1;byCampaign[ck].revenue+=+s.amount||0;
-  }
-  const titleOf=id=>{const it=(items||[]).find(i=>i.id===id);return it?(it.title||it.name):id;};
-  const ranked=Object.keys(byProduct).map(id=>({id,title:titleOf(id),count:byProduct[id].count,revenue:byProduct[id].revenue}))
-    .sort((a,b)=>b.revenue-a.revenue);
-  return {total,count:sales.length,qty:sales.reduce((s,x)=>s+(+x.qty||1),0),
-    average:sales.length?total/sales.length:0,expenses:expTotal,net:total-expTotal,
-    top:ranked.slice(0,10),bottom:ranked.slice(-10).reverse(),
-    byPeriod:Object.keys(byMonth).sort().map(k=>({period:k,revenue:byMonth[k]})),
-    byCampaign:Object.keys(byCampaign).map(k=>{const c=(campaigns||[]).find(x=>x.id===k);
-      return {id:k,name:c?c.name:k,count:byCampaign[k].count,revenue:byCampaign[k].revenue};})};
-}
-function importSalesCSV(text,items){
-  const {records}=parseCSV(text); const out=[];let matched=0;
-  const byId=new Map(),bySite=new Map(),bySlug=new Map();
-  for(const i of items||[]){byId.set(i.id,i);if(i.siteId)bySite.set(String(i.siteId),i);if(i.slug)bySlug.set(i.slug,i);}
-  for(const r of records){
-    const keys=Object.keys(r);const get=(...names)=>{for(const n of names){const k=keys.find(x=>x.toLowerCase()===n);if(k&&r[k])return r[k];}return '';};
-    const ref=get('productid','product id','id','siteid','slug','product','item');
-    const amount=parseFloat(String(get('amount','revenue','price','total','sale')).replace(/[^0-9.\-]/g,''));
-    if(isNaN(amount))continue;
-    const item=byId.get(ref)||bySite.get(String(ref))||bySlug.get(ref)||null;
-    if(item)matched++;
-    out.push({date:get('date','day')||'',productId:item?item.id:'',productRef:ref,
-      amount,qty:parseInt(get('qty','quantity','count'))||1,
-      campaignId:get('campaignid','campaign')||'',note:get('note','notes')||''});
-  }
-  return {sales:out,matched,unmatched:out.length-matched};
-}
-if(typeof module!=='undefined'&&module.exports){
-  Object.assign(module.exports,{CAT_DICT,OCCASION_RULES,USE_RULES,analyzeItem,analyzeOpportunities,
-    stockKeywords,stockMeta,STOCK_TEMPLATES,stockCSV,parseCSV,postVariants,CAMPAIGN_TEMPLATES,
-    campaignFromTemplate,qualityCheck,safeQualityFix,salesStats,importSalesCSV,itemTags});
-}
-
-/* ---------- Phase 3: UI wiring (local only) ---------- */
-let campaigns=[], sales=[], expenses=[], oppCache=null, stockSelection=new Set(), oppSelection=new Set();
 const P3={
  ar:{navOpp:'فرص البيع',navStock:'مصنع Stock',navFactory:'مصنع المنشورات',navCampaigns:'الحملات',navProfit:'الأرباح',navQuality:'الجودة',
   oppTitle:'💡 فرص البيع',oppHint:'تحليل نصي للعناوين والأوصاف والتصنيفات والكلمات المحفوظة فقط — لا تحليل بصري للصورة ولا ذكاء اصطناعي. الدرجة أولوية تسويقية مع سبب كل ترشيح.',
@@ -730,12 +627,125 @@ const AUTO_PLATFORMS=[
  {key:'telegram',name:'Telegram',auto:false,viaAr:'يحتاج بوتًا ورمز وصول (سر) — غير مخزن هنا',viaEn:'Needs a bot and access token (a secret) — not stored here',developerApp:true,secrets:true,free:false},
  {key:'whatsapp',name:'WhatsApp Business',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا منصة أعمال وأسرار وصول',viaEn:'No free auto-publishing without a business platform and access secrets',developerApp:true,secrets:true,free:false}
 ];
+
+/* Business accounts (Phase 4 update): separate commercial accounts for
+   Youssef Edwar Studio. ava_shinoda1 / Ava Shenoda are Christian-content
+   only and are hard-blocked here. No passwords/tokens are ever stored;
+   account creation and OAuth authorization are done by the user on the
+   official platform. This dashboard only records handle/URL + status. */
+const RESERVED_CHRISTIAN_ACCOUNTS=['ava_shinoda1','ava shenoda','avashenoda'];
+const BIZ_PLATFORMS=[
+ {key:'instagram',name:'Instagram',signup:'https://www.instagram.com/accounts/emailsignup/',
+  stepsAr:'أنشئ حسابًا جديدًا باسم النشاط، حوّله لحساب احترافي/أعمال من الإعدادات، ثم اربطه بصفحة فيسبوك التجارية وفوّض النشر رسميًا.',
+  stepsEn:'Create a new account for the business, switch it to a Professional/Business account, link it to the business Facebook Page, then authorize posting officially.'},
+ {key:'facebook',name:'Facebook Page',signup:'https://www.facebook.com/pages/create',
+  stepsAr:'أنشئ صفحة جديدة باسم Youssef Edwar Studio، أكمل بيانات النشاط، ثم فوّض إدارة/نشر الصفحة رسميًا.',
+  stepsEn:'Create a new Page named Youssef Edwar Studio, complete the business details, then authorize Page management/posting officially.'},
+ {key:'pinterest',name:'Pinterest',signup:'https://www.pinterest.com/business/create/',
+  stepsAr:'أنشئ حساب أعمال، أكّد موقعك إن أمكن، ثم فوّض تطبيق النشر رسميًا.',
+  stepsEn:'Create a business account, claim your website if possible, then authorize the posting app officially.'},
+ {key:'tiktok',name:'TikTok',signup:'https://www.tiktok.com/signup',
+  stepsAr:'أنشئ حسابًا جديدًا للنشاط، حوّله لحساب أعمال، ثم اطلب/فوّض صلاحية النشر عبر المنصة الرسمية للمطورين.',
+  stepsEn:'Create a new business account, switch to a Business account, then request/authorize posting via the official developer platform.'},
+ {key:'youtube',name:'YouTube',signup:'https://www.youtube.com/create_channel',
+  stepsAr:'أنشئ قناة جديدة باسم النشاط بحساب Google مخصص للعمل، ثم فوّض الرفع رسميًا.',
+  stepsEn:'Create a new channel for the business with a dedicated Google account, then authorize uploads officially.'},
+ {key:'linkedin',name:'LinkedIn',signup:'https://www.linkedin.com/company/setup/new/',
+  stepsAr:'أنشئ صفحة شركة باسم النشاط، عيّن نفسك مسؤولًا، ثم فوّض تطبيق النشر رسميًا.',
+  stepsEn:'Create a Company Page for the business, make yourself admin, then authorize the posting app officially.'},
+ {key:'threads',name:'Threads',signup:'https://www.threads.net/',
+  stepsAr:'سجّل بحساب إنستجرام التجاري الجديد نفسه (لا الحساب الشخصي)، ثم فوّض النشر رسميًا.',
+  stepsEn:'Sign in with the new business Instagram account itself (not the personal one), then authorize posting officially.'},
+ {key:'x',name:'X',signup:'https://x.com/i/flow/signup',
+  stepsAr:'أنشئ حسابًا جديدًا للنشاط؛ النشر عبر API يحتاج خطة مطور مدفوعة/مقيدة حاليًا.',
+  stepsEn:'Create a new business account; API posting currently needs a paid/restricted developer plan.'},
+ {key:'telegram',name:'Telegram',signup:'https://telegram.org/',
+  stepsAr:'أنشئ قناة عامة باسم النشاط من التطبيق، واجعل بوت النشر مسؤولًا فيها؛ رمز البوت سر لا يُكتب هنا.',
+  stepsEn:'Create a public channel for the business in the app and make the posting bot an admin; the bot token is a secret and is never entered here.'}
+];
+function normHandle(h){return String(h||'').trim().replace(/^@/,'').toLowerCase();}
+function isReservedChristianAccount(handle,url){
+  const h=normHandle(handle), u=String(url||'').toLowerCase();
+  return RESERVED_CHRISTIAN_ACCOUNTS.some(r=>h===r||h===r.replace(/ /g,'')||
+    u.includes('/'+r.replace(/ /g,''))||u.includes(r.replace(/ /g,'.')));
+}
+function defaultBizAccounts(){
+  const out={};
+  for(const b of BIZ_PLATFORMS)out[b.key]={platform:b.key,handle:'',url:'',
+    connected:false,authStatus:'not-connected',connectedAt:null};
+  return out;
+}
+function normalizeBizAccounts(input){
+  const out=defaultBizAccounts();
+  if(input&&typeof input==='object')for(const b of BIZ_PLATFORMS){
+    const v=input[b.key]; if(!v)continue;
+    out[b.key]={platform:b.key,handle:String(v.handle||''),url:String(v.url||''),
+      connected:!!v.connected&&!isReservedChristianAccount(v.handle,v.url),
+      authStatus:['not-connected','pending','authorized','revoked'].includes(v.authStatus)?
+        v.authStatus:'not-connected',
+      connectedAt:v.connectedAt||null};
+    if(!out[b.key].connected&&out[b.key].authStatus==='authorized')
+      out[b.key].authStatus='not-connected';
+  }
+  return out;
+}
+function connectBizAccount(accounts,key,data,now){
+  const out=normalizeBizAccounts(accounts);
+  if(!out[key])return {accounts:out,ok:false,error:'unknown-platform'};
+  const handle=String((data&&data.handle)||'').trim(), url=String((data&&data.url)||'').trim();
+  if(!handle&&!url)return {accounts:out,ok:false,error:'handle-or-url-required'};
+  if(isReservedChristianAccount(handle,url))
+    return {accounts:out,ok:false,error:'reserved-christian-account'};
+  out[key]={platform:key,handle,url,connected:true,
+    authStatus:(data&&data.authStatus)==='authorized'?'authorized':'pending',
+    connectedAt:(now||new Date()).toISOString()};
+  return {accounts:out,ok:true,error:''};
+}
+function disconnectBizAccount(accounts,key){
+  const out=normalizeBizAccounts(accounts);
+  if(!out[key])return {accounts:out,ok:false,error:'unknown-platform'};
+  out[key]={platform:key,handle:out[key].handle,url:out[key].url,connected:false,
+    authStatus:'not-connected',connectedAt:null};
+  return {accounts:out,ok:true,error:''};
+}
+function setBizAuthStatus(accounts,key,status){
+  const out=normalizeBizAccounts(accounts);
+  if(!out[key]||!out[key].connected)return {accounts:out,ok:false,error:'not-connected'};
+  if(!['pending','authorized','revoked'].includes(status))
+    return {accounts:out,ok:false,error:'bad-status'};
+  out[key].authStatus=status;
+  return {accounts:out,ok:true,error:''};
+}
+function connectedBizPlatforms(accounts){
+  const a=normalizeBizAccounts(accounts);
+  return BIZ_PLATFORMS.map(b=>b.key).filter(k=>a[k].connected&&a[k].authStatus==='authorized');
+}
+function lastPublishedByPlatform(queue){
+  const out={};
+  for(const b of BIZ_PLATFORMS)out[b.key]=null;
+  for(const q of queue||[]){
+    if(q.status!=='published'||!out.hasOwnProperty(q.platform))continue;
+    const when=q.publishedAt||q.when; if(!when)continue;
+    if(!out[q.platform]||new Date(when)>new Date(out[q.platform].when))
+      out[q.platform]={when,itemId:q.itemId||'',title:q.title||''};
+  }
+  return out;
+}
+function bizGate(settings,accounts){
+  const errors=[];
+  if(settings&&settings.enabled){
+    if(!settings.bizConfirmed)errors.push('business-confirmation-required');
+    if(!connectedBizPlatforms(accounts).length)errors.push('no-business-account');
+  }
+  return {ok:!errors.length,errors};
+}
+
 function defaultAutoSettings(){
-  return {enabled:false,approved:false,perDay:2,days:[0,1,2,3,4,5,6],
-    times:['10:00','19:00'],platforms:['instagram','facebook'],
+  return {enabled:false,approved:false,bizConfirmed:false,perDay:1,days:[0,1,2,3,4,5,6],
+    times:['19:00'],platforms:['instagram','facebook'],
     noRepeatDays:30,remarketingEvery:3,lang:'ar'};
 }
-function validateAutoSettings(s){
+function validateAutoSettings(s,accounts){
   const errors=[];
   if(!s)errors.push('no-settings');
   else{
@@ -745,6 +755,7 @@ function validateAutoSettings(s){
     if(!Array.isArray(s.times)||!s.times.length)errors.push('no-times');
     const ok=(s.platforms||[]).filter(p=>AUTO_PLATFORMS.some(a=>a.key===p&&a.auto));
     if(s.enabled&&!ok.length)errors.push('no-auto-platform');
+    if(s.enabled)for(const e of bizGate(s,accounts).errors)errors.push(e);
   }
   return {ok:!errors.length,errors};
 }
@@ -794,12 +805,14 @@ function selectAutoProducts(items,opts){
     remarketingPool:remIds.size};
 }
 function buildAutoSchedule(items,settings,existingQueue,now,storeLink,ctx){
-  settings=Object.assign(defaultAutoSettings(),settings||{});
-  const v=validateAutoSettings(settings);
+  settings=Object.assign(defaultAutoSettings(),settings||{}); ctx=ctx||{};
+  const v=validateAutoSettings(settings,ctx.accounts||settings.accounts);
   if(!settings.enabled)return {entries:[],reason:'disabled',validation:v};
   if(!v.ok)return {entries:[],reason:v.errors[0],validation:v};
-  now=now||new Date(); ctx=ctx||{};
-  const platforms=settings.platforms.filter(p=>AUTO_PLATFORMS.some(a=>a.key===p&&a.auto));
+  now=now||new Date();
+  const connected=connectedBizPlatforms(ctx.accounts||settings.accounts);
+  const platforms=settings.platforms.filter(p=>AUTO_PLATFORMS.some(a=>a.key===p&&a.auto)&&connected.includes(p));
+  if(!platforms.length)return {entries:[],reason:'no-business-account',validation:v};
   const slots=[];
   for(let d=0;d<7&&slots.length<settings.perDay*7;d++){
     const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+d);
@@ -849,18 +862,18 @@ function autoQueueCSV(queue){
   return [csvRow(head)].concat((queue||[]).map(q=>csvRow([q.id,q.when,q.platform,q.itemId,
     q.title,q.category,q.variant,q.status,q.attempts,q.payhip,q.text]))).join('\n')+'\n';
 }
-function autoQueueExport(queue,settings){
+function autoQueueExport(queue,settings,accounts){
   return {app:'youssef-studio-auto-queue',version:1,exportedAt:new Date().toISOString(),
     note:'Schedule for Muse scheduled publishing (Instagram/Facebook). Dashboard alone does not publish.',
-    settings:Object.assign(defaultAutoSettings(),settings||{}),queue:queue||[]};
+    settings:Object.assign(defaultAutoSettings(),settings||{}),bizAccounts:normalizeBizAccounts(accounts),queue:queue||[]};
 }
 if(typeof module!=='undefined'&&module.exports){
-  Object.assign(module.exports,{AUTO_PLATFORMS,defaultAutoSettings,validateAutoSettings,
+  Object.assign(module.exports,{AUTO_PLATFORMS,BIZ_PLATFORMS,RESERVED_CHRISTIAN_ACCOUNTS,isReservedChristianAccount,defaultBizAccounts,normalizeBizAccounts,connectBizAccount,disconnectBizAccount,setBizAuthStatus,connectedBizPlatforms,lastPublishedByPlatform,bizGate,defaultAutoSettings,validateAutoSettings,
     recentAutoItemIds,selectAutoProducts,buildAutoSchedule,applyAutoControl,autoQueueCSV,autoQueueExport});
 }
 
 /* ---------- Phase 4: UI ---------- */
-let autoQueue=[], autoSettings=defaultAutoSettings();
+let autoQueue=[], autoSettings=defaultAutoSettings(), bizAccounts=defaultBizAccounts();
 const P4={
  ar:{navAuto:'النشر التلقائي',title:'🚀 النشر التلقائي والتسويق المستقل',
   honest:'⚠️ بصراحة: اللوحة وحدها لا تنشر ولا تعمل عند إغلاق المتصفح. هي تبني جدولًا حقيقيًا بمنتجات وروابط Payhip الصحيحة وتصدّره. النشر الفعلي المستقل يتم بجدولة Muse لإنستجرام وفيسبوك، أو بتكاملات رسمية تحتاج تطبيق مطور وأسرار وصول محفوظة بأمان خارج المستودع — لا مفاتيح هنا أبدًا.',
@@ -872,7 +885,18 @@ const P4={
   empty:'لا جدول بعد. فعّل ووافق ثم ولّد جدولًا أسبوعيًا بعد استيراد بيانات الموقع.',
   statusScheduled:'مجدول',statusPublished:'منشور',statusFailed:'فاشل',statusPaused:'متوقف',statusRetry:'إعادة محاولة',
   markPublished:'تسجيل منشور',markFailed:'تسجيل فاشل',retry:'إعادة محاولة',pause:'إيقاف',resume:'استئناف',
-  saved:'تم الحفظ ✅',generated:'تم توليد الجدول',needApproval:'فعّل ووافق أولًا',autoVia:'تلقائي',manualOnly:'غير تلقائي مجانًا'},
+  saved:'تم الحفظ ✅',generated:'تم توليد الجدول',needApproval:'فعّل ووافق أولًا',autoVia:'تلقائي',manualOnly:'غير تلقائي مجانًا',
+  bizTitle:'🏢 الحسابات التجارية المستقلة — Youssef Edwar Studio',
+  bizWarn:'⛔ تنبيه ثابت: حسابا ava_shinoda1 وAva Shenoda للمحتوى المسيحي فقط، وممنوع نشر أي منتجات أو إعلانات تجارية عليهما. النشر التجاري يكون فقط على حسابات تجارية مستقلة باسم النشاط، ولا يتفعّل الجدول قبل ربط حساب تجاري واحد على الأقل وتأكيدك.',
+  bizNote:'إنشاء الحساب والتفويض الرسمي (OAuth) يتم بيدك على موقع المنصة الرسمي. لا حسابات وهمية، ولا تكتب كلمة مرور أو رمز وصول في هذه اللوحة أبدًا — هنا يُحفظ اسم/رابط الحساب وحالة الربط فقط محليًا.',
+  bizConfirm:'أؤكد أن الحسابات المربوطة حسابات تجارية مستقلة للنشاط، وليست حسابات المحتوى المسيحي',
+  handle:'اسم الحساب التجاري',accountUrl:'رابط الحساب التجاري',signup:'إنشاء حساب رسمي',
+  connect:'ربط',disconnect:'فصل',connected:'مربوط',notConnected:'غير مربوط',
+  auth:'حالة التفويض',authPending:'بانتظار التفويض',authAuthorized:'مفوّض',authRevoked:'ملغي',authNone:'غير مربوط',
+  lastPublished:'آخر نشر ناجح',neverPublished:'لا نشر ناجح بعد',
+  needBiz:'اربط حسابًا تجاريًا واحدًا على الأقل وفعّل تأكيد الحسابات التجارية أولًا',
+  reserved:'ممنوع: هذا حساب محتوى مسيحي، لا يُستخدم تجاريًا',
+  needHandle:'اكتب اسم أو رابط الحساب التجاري أولًا'},
  en:{navAuto:'Auto-posting',title:'🚀 Auto-posting & independent marketing',
   honest:'⚠️ Honestly: this dashboard alone does not publish and does not run while the browser is closed. It builds a real schedule with correct Payhip links and exports it. Actual independent publishing happens via Muse scheduling for Instagram/Facebook, or official integrations needing a developer app and access secrets stored securely outside the repository — never keys here.',
   settings:'Posting settings',enabled:'Enable auto-posting',approved:'I approve the initial posting settings (required before enabling)',
@@ -883,13 +907,65 @@ const P4={
   empty:'No schedule yet. Enable, approve, then generate a weekly schedule after importing site data.',
   statusScheduled:'Scheduled',statusPublished:'Published',statusFailed:'Failed',statusPaused:'Paused',statusRetry:'Retry',
   markPublished:'Mark published',markFailed:'Mark failed',retry:'Retry',pause:'Pause',resume:'Resume',
-  saved:'Saved ✅',generated:'Schedule generated',needApproval:'Enable and approve first',autoVia:'automatic',manualOnly:'not free-automatic'}
+  saved:'Saved ✅',generated:'Schedule generated',needApproval:'Enable and approve first',autoVia:'automatic',manualOnly:'not free-automatic',
+  bizTitle:'🏢 Independent business accounts — Youssef Edwar Studio',
+  bizWarn:'⛔ Standing warning: ava_shinoda1 and Ava Shenoda are for Christian content only; no commercial products or ads may be posted there. Commercial posting uses only separate business accounts, and the schedule cannot activate before at least one business account is connected and you confirm.',
+  bizNote:'Account creation and official OAuth authorization are done by you on the official platform site. No fake accounts, and never type a password or access token into this dashboard — only the account handle/URL and connection status are stored locally here.',
+  bizConfirm:'I confirm the connected accounts are separate business accounts, not the Christian-content accounts',
+  handle:'Business account handle',accountUrl:'Business account URL',signup:'Create official account',
+  connect:'Connect',disconnect:'Disconnect',connected:'Connected',notConnected:'Not connected',
+  auth:'Authorization status',authPending:'Pending authorization',authAuthorized:'Authorized',authRevoked:'Revoked',authNone:'Not connected',
+  lastPublished:'Last successful post',neverPublished:'No successful post yet',
+  needBiz:'Connect at least one business account and tick the business confirmation first',
+  reserved:'Blocked: this is a Christian-content account, not for commercial use',
+  needHandle:'Enter the business account handle or URL first'}
 };
 const p4=k=>(P4[lang]&&P4[lang][k])||P4.ar[k]||k;
 function applyP4Lang(){
   document.querySelectorAll('[data-p4]').forEach(el=>{el.textContent=p4(el.dataset.p4);});
-  renderAutoPlatforms(); renderAutoQueue();
+  renderAutoPlatforms(); renderAutoQueue(); renderBizAccounts();
 }
+
+function renderBizAccounts(){
+  const box=$('bizAccounts'); if(!box)return;
+  const last=lastPublishedByPlatform(autoQueue);
+  const authLabel={ 'not-connected':p4('authNone'),pending:p4('authPending'),
+    authorized:p4('authAuthorized'),revoked:p4('authRevoked')};
+  box.innerHTML=BIZ_PLATFORMS.map(b=>{
+    const a=bizAccounts[b.key]||defaultBizAccounts()[b.key];
+    const lp=last[b.key];
+    return '<div class="item"><b>'+esc(b.name)+'</b>'+
+    '<span class="small">'+(a.connected?'🟢 '+esc(p4('connected')):'⚪ '+esc(p4('notConnected')))+
+    ' • '+esc(p4('auth'))+': '+esc(authLabel[a.authStatus]||a.authStatus)+'</span>'+
+    '<span class="small">'+esc(p4('lastPublished'))+': '+
+    (lp?esc(new Date(lp.when).toLocaleString())+' — '+esc(lp.title):esc(p4('neverPublished')))+'</span>'+
+    '<label>'+esc(p4('handle'))+'<input data-biz-handle="'+b.key+'" value="'+esc(a.handle)+'" placeholder="Youssef Edwar Studio"></label>'+
+    '<label>'+esc(p4('accountUrl'))+'<input data-biz-url="'+b.key+'" value="'+esc(a.url)+'" inputmode="url" placeholder="https://"></label>'+
+    '<p class="hint">'+esc(lang==='ar'?b.stepsAr:b.stepsEn)+'</p>'+
+    '<div class="row wrap"><a class="btn" href="'+esc(b.signup)+'" target="_blank" rel="noopener">'+esc(p4('signup'))+'</a>'+
+    (a.connected
+      ? '<button class="btn" data-biz-auth="'+b.key+'">'+esc(p4('authAuthorized'))+' ✓</button>'+
+        '<button class="btn danger" data-biz-disconnect="'+b.key+'">'+esc(p4('disconnect'))+'</button>'
+      : '<button class="btn primary" data-biz-connect="'+b.key+'">'+esc(p4('connect'))+'</button>')+
+    '</div></div>';}).join('');
+  box.querySelectorAll('[data-biz-connect]').forEach(btn=>btn.onclick=async()=>{
+    const k=btn.dataset.bizConnect;
+    const r=connectBizAccount(bizAccounts,k,{
+      handle:box.querySelector('[data-biz-handle="'+k+'"]').value,
+      url:box.querySelector('[data-biz-url="'+k+'"]').value},new Date());
+    if(!r.ok){toast(r.error==='reserved-christian-account'?p4('reserved'):p4('needHandle'));return;}
+    bizAccounts=r.accounts; await saveAutoState(); renderBizAccounts();
+    await logEvent('biz-connect',k); toast(p4('connected')+' ✅');});
+  box.querySelectorAll('[data-biz-disconnect]').forEach(btn=>btn.onclick=async()=>{
+    bizAccounts=disconnectBizAccount(bizAccounts,btn.dataset.bizDisconnect).accounts;
+    await saveAutoState(); renderBizAccounts();
+    await logEvent('biz-disconnect',btn.dataset.bizDisconnect);});
+  box.querySelectorAll('[data-biz-auth]').forEach(btn=>btn.onclick=async()=>{
+    const r=setBizAuthStatus(bizAccounts,btn.dataset.bizAuth,'authorized');
+    if(r.ok){bizAccounts=r.accounts;await saveAutoState();renderBizAccounts();
+      await logEvent('biz-authorized',btn.dataset.bizAuth);}});
+}
+
 function renderAutoPlatforms(){
   const box=$('autoPlatforms'); if(!box)return;
   box.innerHTML=AUTO_PLATFORMS.map(a=>{
@@ -906,6 +982,7 @@ function renderAutoPlatforms(){
 function readAutoSettingsForm(){
   autoSettings.enabled=$('autoEnabled').checked;
   autoSettings.approved=$('autoApproved').checked;
+  if($('bizConfirmed'))autoSettings.bizConfirmed=$('bizConfirmed').checked;
   autoSettings.perDay=Math.min(20,Math.max(1,parseInt($('autoPerDay').value)||2));
   autoSettings.noRepeatDays=Math.max(0,parseInt($('autoNoRepeat').value)||0);
   autoSettings.remarketingEvery=Math.max(0,parseInt($('autoRemarkEvery').value)||0);
@@ -920,6 +997,7 @@ function fillAutoSettingsForm(){
   if(!$('autoEnabled'))return;
   $('autoEnabled').checked=!!autoSettings.enabled;
   $('autoApproved').checked=!!autoSettings.approved;
+  if($('bizConfirmed'))$('bizConfirmed').checked=!!autoSettings.bizConfirmed;
   $('autoPerDay').value=autoSettings.perDay;
   $('autoNoRepeat').value=autoSettings.noRepeatDays;
   $('autoRemarkEvery').value=autoSettings.remarketingEvery;
@@ -948,7 +1026,7 @@ function renderAutoQueue(){
     '</div></div>').join('');
   box.querySelectorAll('[data-auto-act]').forEach(b=>b.onclick=async()=>{
     const r=applyAutoControl(autoQueue,b.dataset.autoAct,b.dataset.autoId,'',new Date());
-    autoQueue=r.queue; await saveAutoState(); renderAutoQueue();
+    autoQueue=r.queue; await saveAutoState(); renderAutoQueue(); renderBizAccounts();
     await logEvent('auto-'+b.dataset.autoAct,b.dataset.autoId);});
 }
 async function initPhase4(){
@@ -956,15 +1034,21 @@ async function initPhase4(){
   const all=await getAll('settings');
   const s=all.find(x=>x.key==='autoSettings');
   if(s&&s.value)autoSettings=Object.assign(defaultAutoSettings(),s.value);
+  const ba=all.find(x=>x.key==='bizAccounts');
+  if(ba&&ba.value)bizAccounts=normalizeBizAccounts(ba.value);
   fillAutoSettingsForm(); applyP4Lang();
   $('saveAutoBtn').onclick=async()=>{readAutoSettingsForm();
-    const v=validateAutoSettings(autoSettings);
-    if(autoSettings.enabled&&!v.ok){toast(p4('needApproval')+': '+v.errors.join(', '));return;}
+    const v=validateAutoSettings(autoSettings,bizAccounts);
+    if(autoSettings.enabled&&!v.ok){toast((v.errors.includes('no-business-account')||
+      v.errors.includes('business-confirmation-required'))?p4('needBiz'):
+      p4('needApproval')+': '+v.errors.join(', '));return;}
     await saveAutoState(); await logEvent('auto-settings',JSON.stringify(autoSettings)); toast(p4('saved'));};
   $('genAutoBtn').onclick=async()=>{readAutoSettingsForm();
     const r=buildAutoSchedule(images,autoSettings,autoQueue,new Date(),settings.storeLink,
-      {sales,campaigns,posts});
-    if(!r.entries.length){toast(p4('needApproval')+(r.reason?': '+r.reason:''));return;}
+      {sales,campaigns,posts,accounts:bizAccounts});
+    if(!r.entries.length){toast((r.reason==='no-business-account'||
+      r.reason==='business-confirmation-required')?p4('needBiz'):
+      p4('needApproval')+(r.reason?': '+r.reason:''));return;}
     const ids=new Set(autoQueue.map(q=>q.id));
     autoQueue=autoQueue.concat(r.entries.filter(e=>!ids.has(e.id)));
     await saveAutoState(); renderAutoQueue();
@@ -975,11 +1059,13 @@ async function initPhase4(){
     await saveAutoState(); renderAutoQueue(); await logEvent('auto-pause-all','');};
   $('resumeAutoBtn').onclick=async()=>{readAutoSettingsForm();
     if(!autoSettings.approved){toast(p4('needApproval'));return;}
+    if(!bizGate({enabled:true,bizConfirmed:autoSettings.bizConfirmed},bizAccounts).ok){
+      toast(p4('needBiz'));return;}
     autoSettings.enabled=true;$('autoEnabled').checked=true;
     autoQueue=applyAutoControl(autoQueue,'resume-all').queue;
     await saveAutoState(); renderAutoQueue(); await logEvent('auto-resume-all','');};
   $('exportAutoJsonBtn').onclick=()=>{readAutoSettingsForm();
-    exportJSON(autoQueueExport(autoQueue,autoSettings),'auto-queue-for-claude.json');
+    exportJSON(autoQueueExport(autoQueue,autoSettings,bizAccounts),'auto-queue-for-claude.json');
     logEvent('export','auto queue json');};
   $('exportAutoCsvBtn').onclick=()=>{downloadText(autoQueueCSV(autoQueue),'auto-queue.csv');
     logEvent('export','auto queue csv');};
