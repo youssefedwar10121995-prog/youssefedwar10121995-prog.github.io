@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14100c">
+<title>Youssef Edwar Studio Dashboard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="lockScreen" class="lock hidden" role="dialog" aria-modal="true">
+  <div class="lock-card">
+    <h1>Youssef Edwar Studio</h1>
+    <p id="lockMsg"></p>
+    <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <button id="unlockBtn" class="btn primary big"></button>
+    <p class="hint" id="lockHint"></p>
+  </div>
+</div>
+
+<header class="topbar">
+  <div>
+    <h1 id="appTitle">Youssef Edwar Studio Dashboard</h1>
+    <p id="appSub" class="sub"></p>
+  </div>
+  <button id="langBtn" class="btn">English</button>
+</header>
+
+<div id="dueBanner" class="banner hidden"></div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<main>
+  <!-- HOME -->
+  <section id="view-home" class="view">
+    <div class="cards">
+      <div class="card stat"><span id="statImages" class="num">0</span><span data-i18n="localImages"></span></div>
+      <div class="card stat"><span id="statProducts" class="num">0</span><span data-i18n="products"></span></div>
+      <div class="card stat"><span id="statScheduled" class="num">0</span><span data-i18n="scheduledPosts"></span></div>
+      <div class="card stat"><span id="statDue" class="num">0</span><span data-i18n="dueTasks"></span></div>
+      <div class="card stat"><span id="statImported" class="num">0</span><span data-i18n="importedItems"></span></div>
+      <div class="card stat"><span id="statReview" class="num">0</span><span data-i18n="reviewItems"></span></div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="honestTitle"></h2>
+      <p data-i18n="honestBody"></p>
+    </div>
+    <div class="card">
+      <h2 data-i18n="quickActions"></h2>
+      <div class="row wrap">
+        <button class="btn primary big" data-goto="images" data-i18n="uploadImages"></button>
+        <button class="btn big" data-goto="products" data-i18n="addProduct"></button>
+        <button class="btn big" data-goto="posts" data-i18n="preparePost"></button>
+        <button class="btn big" data-goto="schedule" data-i18n="schedule"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- IMAGES -->
+  <section id="view-images" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="uploadImages"></h2>
+      <p class="hint" data-i18n="uploadHint"></p>
+      <label class="btn primary big file-label">
+        <span data-i18n="chooseImages"></span>
+        <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple hidden>
+      </label>
+      <div id="uploadProgress" class="progress-wrap hidden">
+        <progress id="uploadBar" value="0" max="100"></progress>
+        <span id="uploadLabel"></span>
+      </div>
+      <p class="hint" data-i18n="resumeHint"></p>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="importSiteTitle"></h2>
+      <p class="hint" data-i18n="importSiteHint"></p>
+      <div class="row wrap">
+        <button id="importSiteBtn" class="btn primary big" data-i18n="importSiteBtn"></button>
+        <label class="btn big file-label"><span data-i18n="importSiteFiles"></span>
+          <input id="siteFilesInput" type="file" accept="application/json,.json" multiple hidden></label>
+        <button id="restoreSiteBackupBtn" class="btn big" data-i18n="restoreSiteBackup"></button>
+      </div>
+      <p id="importStatus" class="hint"></p>
+      <div id="reviewList" class="list"></div>
+    </div>
+
+    <div class="card">
+      <div class="row wrap">
+        <input id="searchInput" type="search" class="grow">
+        <select id="sourceFilter">
+          <option value="" data-i18n="allSources"></option>
+          <option value="site" data-i18n="sourceSite"></option>
+          <option value="design" data-i18n="sourceDesign"></option>
+          <option value="local" data-i18n="sourceLocal"></option>
+        </select>
+        <select id="categoryFilter"></select>
+        <select id="sortSelect">
+          <option value="new" data-i18n="sortNew"></option>
+          <option value="old" data-i18n="sortOld"></option>
+          <option value="name" data-i18n="sortName"></option>
+        </select>
+      </div>
+      <p id="imagesCount" class="hint"></p>
+      <div id="imagesGrid" class="grid"></div>
+      <button id="loadMoreBtn" class="btn big hidden" data-i18n="loadMore"></button>
+    </div>
+
+    <div id="editCard" class="card hidden">
+      <h2 data-i18n="editImage"></h2>
+      <img id="editPreview" class="edit-preview" alt="">
+      <label><span data-i18n="title"></span><input id="fTitle"></label>
+      <label><span data-i18n="description"></span><textarea id="fDesc" rows="3"></textarea></label>
+      <label><span data-i18n="category"></span><input id="fCategory" list="catList"><datalist id="catList"></datalist></label>
+      <label><span data-i18n="keywords"></span><input id="fKeywords"></label>
+      <label><span data-i18n="hashtags"></span><input id="fHashtags"></label>
+      <label><span data-i18n="payhipLink"></span><input id="fPayhip" inputmode="url" placeholder="https://payhip.com/b/…"></label>
+      <p class="hint" data-i18n="templateNote"></p>
+      <p class="hint warn hidden" id="localEditNote" data-i18n="localEditNote"></p>
+      <div class="row wrap">
+        <button id="genMetaBtn" class="btn" data-i18n="generateMeta"></button>
+        <button id="saveImageBtn" class="btn primary" data-i18n="save"></button>
+        <button id="downloadPreviewBtn" class="btn" data-i18n="downloadPreview"></button>
+        <button id="downloadOriginalBtn" class="btn" data-i18n="downloadOriginal"></button>
+        <button id="restoreOriginalBtn" class="btn hidden" data-i18n="restoreOriginal"></button>
+        <button id="deleteImageBtn" class="btn danger" data-i18n="delete"></button>
+        <button id="closeEditBtn" class="btn" data-i18n="close"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRODUCTS -->
+  <section id="view-products" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="addProduct"></h2>
+      <p class="hint" data-i18n="payhipHint"></p>
+      <label><span data-i18n="productName"></span><input id="pName"></label>
+      <label><span data-i18n="payhipLink"></span><input id="pLink" inputmode="url" placeholder="https://payhip.com/b/…"></label>
+      <label><span data-i18n="priceNote"></span><input id="pPrice" placeholder="$"></label>
+      <div class="row wrap">
+        <button id="saveProductBtn" class="btn primary big" data-i18n="save"></button>
+        <button id="cancelProductBtn" class="btn big hidden" data-i18n="cancel"></button>
+      </div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="products"></h2>
+      <div id="productsList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- POSTS -->
+  <section id="view-posts" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="preparePost"></h2>
+      <p class="hint" data-i18n="postHint"></p>
+      <label><span data-i18n="chooseImage"></span><select id="postImageSelect"></select></label>
+      <label><span data-i18n="platform"></span><select id="postPlatform"></select></label>
+      <button id="genPostBtn" class="btn primary big" data-i18n="generatePostText"></button>
+      <label><span data-i18n="postText"></span><textarea id="postText" rows="7"></textarea></label>
+      <p id="charCount" class="hint"></p>
+      <div class="row wrap">
+        <button id="copyPostBtn" class="btn big" data-i18n="copyText"></button>
+        <button id="sharePostBtn" class="btn big" data-i18n="sharePhone"></button>
+        <a id="shareLinkBtn" class="btn big hidden" target="_blank" rel="noopener" data-i18n="openShareLink"></a>
+        <button id="saveDraftBtn" class="btn big" data-i18n="saveDraft"></button>
+      </div>
+      <p id="shareNote" class="hint"></p>
+    </div>
+  </section>
+
+  <!-- SCHEDULE -->
+  <section id="view-schedule" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="schedule"></h2>
+      <p class="hint warn" data-i18n="scheduleHonest"></p>
+      <label><span data-i18n="chooseImage"></span><select id="schImageSelect"></select></label>
+      <label><span data-i18n="platform"></span><select id="schPlatform"></select></label>
+      <label><span data-i18n="dateTime"></span><input id="schWhen" type="datetime-local"></label>
+      <label><span data-i18n="postText"></span><textarea id="schText" rows="4"></textarea></label>
+      <div class="row wrap">
+        <button id="genSchTextBtn" class="btn" data-i18n="generatePostText"></button>
+        <button id="saveScheduleBtn" class="btn primary big" data-i18n="saveSchedule"></button>
+        <button id="cancelScheduleBtn" class="btn big hidden" data-i18n="cancel"></button>
+      </div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="upcomingPosts"></h2>
+      <div id="scheduleList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- LOG -->
+  <section id="view-log" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="log"></h2>
+      <div class="row wrap">
+        <button id="exportLogBtn" class="btn" data-i18n="exportLog"></button>
+        <button id="clearLogBtn" class="btn danger" data-i18n="clearLog"></button>
+      </div>
+      <div id="logList" class="list log"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view hidden">
+    <div class="card">
+      <h2 data-i18n="settings"></h2>
+      <label><span data-i18n="storeName"></span><input id="sStoreName"></label>
+      <label><span data-i18n="storeLink"></span><input id="sStoreLink" inputmode="url" placeholder="https://payhip.com/Yousse"></label>
+      <label class="check"><input id="sWatermark" type="checkbox"> <span data-i18n="watermarkOn"></span></label>
+      <label><span data-i18n="watermarkText"></span><input id="sWatermarkText"></label>
+      <button id="saveSettingsBtn" class="btn primary big" data-i18n="save"></button>
+    </div>
+    <div class="card">
+      <h2 data-i18n="pinTitle"></h2>
+      <p class="hint" data-i18n="pinHint"></p>
+      <label><span data-i18n="newPin"></span><input id="sPin" type="password" inputmode="numeric" autocomplete="new-password"></label>
+      <div class="row wrap">
+        <button id="setPinBtn" class="btn" data-i18n="setPin"></button>
+        <button id="removePinBtn" class="btn danger" data-i18n="removePin"></button>
+      </div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="backup"></h2>
+      <p class="hint" data-i18n="backupHint"></p>
+      <div class="row wrap">
+        <button id="exportBackupBtn" class="btn big" data-i18n="exportBackup"></button>
+        <label class="btn big file-label"><span data-i18n="importBackup"></span>
+          <input id="importInput" type="file" accept="application/json,.json" hidden></label>
+        <button id="exportPackBtn" class="btn big" data-i18n="exportPack"></button>
+      </div>
+      <p id="storageInfo" class="hint"></p>
+    </div>
+    <div class="card">
+      <h2 data-i18n="disabledTitle"></h2>
+      <button class="btn big" disabled data-i18n="autoPublishDisabled"></button>
+      <p class="hint" data-i18n="autoPublishWhy"></p>
+    </div>
+  </section>
+</main>
+
+<nav class="bottomnav" aria-label="main">
+  <button data-view="home" class="active" data-i18n="navHome"></button>
+  <button data-view="images" data-i18n="navImages"></button>
+  <button data-view="products" data-i18n="navProducts"></button>
+  <button data-view="posts" data-i18n="navPosts"></button>
+  <button data-view="schedule" data-i18n="navSchedule"></button>
+  <button data-view="log" data-i18n="navLog"></button>
+  <button data-view="settings" data-i18n="navSettings"></button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>
