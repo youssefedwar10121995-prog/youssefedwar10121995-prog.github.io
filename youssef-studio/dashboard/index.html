@@ -103,6 +103,19 @@
       <p id="imagesCount" class="hint"></p>
       <div id="imagesGrid" class="grid"></div>
       <button id="loadMoreBtn" class="btn big hidden" data-i18n="loadMore"></button>
+      <h3 data-p3="bulkTitle"></h3><p class="hint" data-p3="bulkHint"></p>
+      <div class="row wrap"><button id="selectByCatBtn" class="btn" data-p3="selectByCat"></button>
+      <button id="selectSearchBtn" class="btn" data-p3="selectSearch"></button>
+      <button id="clearBulkBtn" class="btn" data-p3="clearSel"></button></div>
+      <p class="hint" id="bulkCount">0</p>
+      <label><span data-p3="bulkCategory"></span><input id="bulkCategory"></label>
+      <label><span data-p3="bulkTags"></span><input id="bulkTags"></label>
+      <label><span data-p3="bulkStatus"></span><select id="bulkStatus"><option value="">—</option><option>active</option><option>paused</option><option>archived</option></select></label>
+      <div class="row wrap"><button id="bulkPreviewBtn" class="btn" data-p3="bulkPreview"></button>
+      <button id="bulkApplyBtn" class="btn primary" data-p3="bulkApply"></button>
+      <button id="bulkUndoBtn" class="btn" data-p3="bulkUndo"></button>
+      <button id="bulkDeleteBtn" class="btn danger" data-p3="bulkDelete"></button></div>
+      <p class="hint" id="bulkPreviewOut"></p>
     </div>
 
     <div id="editCard" class="card hidden">
@@ -236,6 +249,96 @@
       <p class="hint" data-i18n="autoPublishWhy"></p>
     </div>
   </section>
+
+  <!-- PHASE 3 -->
+  <section id="view-opportunities" class="view hidden"><div class="card">
+    <h2 data-p3="oppTitle"></h2><p class="hint" data-p3="oppHint"></p>
+    <div class="row wrap"><button id="analyzeBtn" class="btn primary big" data-p3="analyze"></button>
+    <button id="createCampSelBtn" class="btn big" data-p3="createCampaignSel"></button></div>
+    <div id="oppResults" class="list"></div></div></section>
+
+  <section id="view-stock" class="view hidden"><div class="card">
+    <h2 data-p3="stockTitle"></h2><p class="hint" data-p3="stockHint"></p>
+    <label><span data-p3="pickItem"></span><select id="stockItemSelect"></select></label>
+    <label><span data-p3="stockLang"></span><select id="stockLang"><option value="en">English</option><option value="ar">العربية</option></select></label>
+    <label><span data-i18n="platform"></span><select id="stockPlatform">
+      <option value="shutterstock">Shutterstock</option><option value="adobe">Adobe Stock</option>
+      <option value="dreamstime">Dreamstime</option><option value="vecteezy">Vecteezy</option><option value="zoonar">Zoonar</option></select></label>
+    <div class="row wrap"><button id="genStockBtn" class="btn primary big" data-p3="genStock"></button>
+    <button id="copyStockBtn" class="btn big" data-p3="copyMeta"></button>
+    <button id="addStockBatchBtn" class="btn big" data-p3="addToBatch"></button>
+    <button id="clearStockBatchBtn" class="btn big" data-p3="clearBatch"></button>
+    <button id="exportStockCsvBtn" class="btn primary big" data-p3="exportCsv"></button></div>
+    <p class="hint" id="stockBatchCount">0</p>
+    <div id="stockResult"></div></div></section>
+
+  <section id="view-factory" class="view hidden"><div class="card">
+    <h2 data-p3="factoryTitle"></h2><p class="hint" data-p3="factoryHint"></p>
+    <label><span data-p3="pickItem"></span><select id="factoryItemSelect"></select></label>
+    <label><span data-p3="variant"></span><select id="factoryVariant"><option value="0">1</option><option value="1">2</option><option value="2">3</option></select></label>
+    <button id="genFactoryBtn" class="btn primary big" data-p3="genFactory"></button>
+    <div id="factoryResult" class="list"></div></div></section>
+
+  <section id="view-campaigns" class="view hidden"><div class="card">
+    <h2 data-p3="campTitle"></h2><p class="hint" data-p3="campHint"></p>
+    <h3 data-p3="templates"></h3><div id="campTemplates" class="row wrap"></div>
+    <label><span data-p3="campName"></span><input id="campName"></label>
+    <label><span data-p3="campStart"></span><input id="campStart" type="date"></label>
+    <label><span data-p3="campEnd"></span><input id="campEnd" type="date"></label>
+    <label><span data-p3="campStatus"></span><select id="campStatus"><option>draft</option><option>active</option><option>paused</option><option>done</option></select></label>
+    <label><span data-p3="campText"></span><textarea id="campText" rows="3"></textarea></label>
+    <label><span data-p3="campNotes"></span><textarea id="campNotes" rows="2"></textarea></label>
+    <button id="createCampBtn" class="btn primary big" data-p3="createCamp"></button>
+    <div id="campaignList" class="list"></div>
+    <h3 data-p3="bundlesTitle"></h3><p class="hint" data-p3="bundlesHint"></p>
+    <label><span data-p3="bundleName"></span><input id="bundleName"></label>
+    <label><span data-p3="bundleLink"></span><input id="bundleLink" inputmode="url" placeholder="https://payhip.com/b/…"></label>
+    <label><span data-p3="bundlePrice"></span><input id="bundlePrice" type="number" step="0.01" inputmode="decimal"></label>
+    <div class="row wrap"><button id="createBundleBtn" class="btn primary big" data-p3="createBundle"></button>
+    <button id="bundleTopBtn" class="btn big" data-p3="bundleFromTop"></button></div>
+    <div id="bundleList" class="list"></div></div></section>
+
+  <section id="view-profit" class="view hidden"><div class="card">
+    <h2 data-p3="profitTitle"></h2><p class="hint" data-p3="profitHint"></p>
+    <p class="hint" data-p3="localNote"></p>
+    <label><span data-p3="saleDate"></span><input id="saleDate" type="date"></label>
+    <label><span data-p3="saleProduct"></span><select id="saleProduct"></select></label>
+    <label><span data-p3="saleAmount"></span><input id="saleAmount" type="number" step="0.01" inputmode="decimal"></label>
+    <label><span data-p3="saleQty"></span><input id="saleQty" type="number" value="1" min="1"></label>
+    <label><span data-p3="saleCampaign"></span><select id="saleCampaign"></select></label>
+    <button id="addSaleBtn" class="btn primary big" data-p3="addSale"></button>
+    <label><span data-p3="expLabel"></span><input id="expLabel"></label>
+    <label><span data-p3="expAmount"></span><input id="expAmount" type="number" step="0.01" inputmode="decimal"></label>
+    <div class="row wrap"><button id="addExpBtn" class="btn big" data-p3="addExp"></button>
+    <label class="btn big file-label"><span data-p3="importSales"></span><input id="importSalesInput" type="file" accept=".csv,text/csv" hidden></label>
+    <button id="exportReportBtn" class="btn big" data-p3="exportReport"></button></div>
+    <div id="profitStats"></div><div id="salesList" class="list"></div>
+    <h3 data-p3="pricingTitle"></h3><p class="hint" data-p3="pricingHint"></p>
+    <label><span data-p3="priceIn"></span><input id="priceIn" type="number" step="0.01" inputmode="decimal"></label>
+    <label><span data-p3="discountIn"></span><input id="discountIn" type="number" step="0.1" value="0"></label>
+    <label><span data-p3="feeIn"></span><input id="feeIn" type="number" step="0.1" value="0"></label>
+    <label><span data-p3="qtyIn"></span><input id="qtyIn" type="number" value="1" min="1"></label>
+    <div class="row wrap"><button id="calcPriceBtn" class="btn primary big" data-p3="calc"></button>
+    <button id="refreshPerfBtn" class="btn big" data-p3="refresh"></button></div>
+    <div id="pricingResult"></div><div id="perfResult"></div>
+    <h3 data-p3="remarkTitle"></h3><p class="hint" data-p3="remarkHint"></p>
+    <div id="remarkList" class="list"></div></div></section>
+
+  <section id="view-quality" class="view hidden"><div class="card">
+    <h2 data-p3="qualityTitle"></h2><p class="hint" data-p3="qualityHint"></p>
+    <div class="row wrap"><button id="runQualityBtn" class="btn primary big" data-p3="runQuality"></button>
+    <button id="showQualityBtn" class="btn big" data-p3="showReview"></button>
+    <button id="safeFixBtn" class="btn big" data-p3="safeFix"></button>
+    <button id="undoQualityBtn" class="btn big" data-p3="undoFix"></button></div>
+    <div id="qualityResult" class="list"></div>
+    <h3 data-p3="linkMonTitle"></h3><p class="hint" data-p3="linkMonHint"></p>
+    <button id="checkLinksBtn" class="btn primary big" data-p3="checkLinks"></button>
+    <div id="linkResults" class="list"></div></div></section>
+
+  <section id="view-tasks" class="view hidden"><div class="card">
+    <h2 data-p3="tasksTitle"></h2><p class="hint" data-p3="tasksHint"></p>
+    <button id="refreshTasksBtn" class="btn primary big" data-p3="refreshTasks"></button>
+    <div id="taskList" class="list"></div></div></section>
 </main>
 
 <nav class="bottomnav" aria-label="main">
@@ -246,6 +349,13 @@
   <button data-view="schedule" data-i18n="navSchedule"></button>
   <button data-view="log" data-i18n="navLog"></button>
   <button data-view="settings" data-i18n="navSettings"></button>
+  <button data-view="opportunities" data-p3="navOpp"></button>
+  <button data-view="stock" data-p3="navStock"></button>
+  <button data-view="factory" data-p3="navFactory"></button>
+  <button data-view="campaigns" data-p3="navCampaigns"></button>
+  <button data-view="profit" data-p3="navProfit"></button>
+  <button data-view="quality" data-p3="navQuality"></button>
+  <button data-view="tasks" data-p3="navTasks"></button>
 </nav>
 
 <script src="app.js"></script>
