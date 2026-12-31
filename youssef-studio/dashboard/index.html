@@ -339,6 +339,26 @@
     <h2 data-p3="tasksTitle"></h2><p class="hint" data-p3="tasksHint"></p>
     <button id="refreshTasksBtn" class="btn primary big" data-p3="refreshTasks"></button>
     <div id="taskList" class="list"></div></div></section>
+
+  <!-- PHASE 4 -->
+  <section id="view-autopost" class="view hidden"><div class="card">
+    <h2 data-p4="title"></h2><p class="hint warn" data-p4="honest"></p>
+    <h3 data-p4="settings"></h3>
+    <label class="check"><input id="autoEnabled" type="checkbox"> <span data-p4="enabled"></span></label>
+    <label class="check"><input id="autoApproved" type="checkbox"> <span data-p4="approved"></span></label>
+    <label><span data-p4="perDay"></span><input id="autoPerDay" type="number" min="1" max="20" value="2"></label>
+    <label><span data-p4="noRepeat"></span><input id="autoNoRepeat" type="number" min="0" value="30"></label>
+    <label><span data-p4="remarkEvery"></span><input id="autoRemarkEvery" type="number" min="0" value="3"></label>
+    <label><span data-p4="times"></span><input id="autoTimes" value="10:00, 19:00"></label>
+    <h3 data-p4="days"></h3><div id="autoDays"></div>
+    <h3 data-p4="platforms"></h3><div id="autoPlatforms"></div>
+    <div class="row wrap"><button id="saveAutoBtn" class="btn primary big" data-p4="save"></button>
+    <button id="genAutoBtn" class="btn primary big" data-p4="generate"></button>
+    <button id="pauseAutoBtn" class="btn danger big" data-p4="pauseAll"></button>
+    <button id="resumeAutoBtn" class="btn big" data-p4="resumeAll"></button>
+    <button id="exportAutoJsonBtn" class="btn big" data-p4="exportJson"></button>
+    <button id="exportAutoCsvBtn" class="btn big" data-p4="exportCsv"></button></div>
+    <h3 data-p4="queue"></h3><div id="autoQueueList" class="list"></div></div></section>
 </main>
 
 <nav class="bottomnav" aria-label="main">
@@ -356,6 +376,7 @@
   <button data-view="profit" data-p3="navProfit"></button>
   <button data-view="quality" data-p3="navQuality"></button>
   <button data-view="tasks" data-p3="navTasks"></button>
+  <button data-view="autopost" data-p4="navAuto"></button>
 </nav>
 
 <script src="app-part1.js"></script><script src="app-part2.js"></script>
