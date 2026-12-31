@@ -709,7 +709,7 @@ async function init(){
       settings:{storeName:settings.storeName,storeLink:settings.storeLink,watermark:settings.watermark,watermarkText:settings.watermarkText},
       images:images.map(i=>{const{original,thumb,preview,...rest}=i;if(i.source==='site'||i.source==='design'){rest.thumb=thumb;rest.preview=preview;}return rest;}),
       reviewItems,siteCategories,
-      products,posts,logs,campaigns,sales,expenses,bundles,taskStates,autoQueue,autoSettings},'studio-backup.json');
+      products,posts,logs,campaigns,sales,expenses,bundles,taskStates,autoQueue,autoSettings,bizAccounts},'studio-backup.json');
     logEvent('export','backup');};
   $('exportPackBtn').onclick=()=>{
     exportJSON({app:'youssef-studio-publishing-pack',version:1,exportedAt:new Date().toISOString(),
@@ -743,7 +743,8 @@ async function init(){
       for(const q of data.autoQueue||[])await put('autoqueue',q);
       autoQueue=await getAll('autoqueue');
       if(data.autoSettings){autoSettings=Object.assign(defaultAutoSettings(),data.autoSettings);
-        await put('settings',{key:'autoSettings',value:autoSettings});fillAutoSettingsForm();}
+        await put('settings',{key:'autoSettings',value:autoSettings});
+  await put('settings',{key:'bizAccounts',value:bizAccounts});fillAutoSettingsForm();}
       renderAutoQueue();
       if(typeof renderBundles==='function'){renderBundles();renderTasks();}
       if(typeof renderCampaigns==='function'){renderCampaigns();renderProfit();}
@@ -924,3 +925,106 @@ function parseCSV(text){
   const records=rows.slice(1).map(r=>{const o={};headers.forEach((h,idx)=>o[h]=(r[idx]||'').trim());return o;});
   return {headers,records};
 }
+function postVariants(platform,i,lang,storeLink){
+  const base=postText(platform,i,lang,storeLink);
+  const title=i.title||cleanName(i.name)||'Photo', link=i.payhip||storeLink||'';
+  const tags=(i.hashtags||itemTags(i).slice(0,8).map(x=>'#'+x.replace(/\s+/g,'_')).join(' '));
+  const limit=(PLATFORMS[platform]||{}).limit||2200;
+  const cut=s=>s.length>limit?s.slice(0,limit-1)+'…':s;
+  const v2=lang==='ar'
+    ?cut('✨ جديد في المتجر: '+title+'\nمتاح الآن للشراء والتحميل الفوري.'+(link?'\n🛒 '+link:'')+'\n'+tags)
+    :cut('✨ New in the store: '+title+'\nAvailable now for instant download.'+(link?'\n🛒 '+link:'')+'\n'+tags);
+  const v3=lang==='ar'
+    ?cut(title+' 📸\nلو بتدور على صورة مميزة لمشروعك أو منشورك الجاي، دي اختيارك.'+(link?'\nللشراء: '+link:'')+'\n'+tags)
+    :cut(title+' 📸\nLooking for a standout image for your next project or post? This is it.'+(link?'\nGet it: '+link:'')+'\n'+tags);
+  return [base,v2,v3];
+}
+const CAMPAIGN_TEMPLATES=[
+ {key:'christmas',nameAr:'حملة عيد الميلاد',nameEn:'Christmas campaign',match:i=>itemText(i).includes('christmas')||i.category==='christmas'},
+ {key:'newyear',nameAr:'حملة رأس السنة',nameEn:'New Year campaign',match:i=>/new year|celebration|party|fireworks/.test(itemText(i))},
+ {key:'wedding',nameAr:'حملة الزفاف',nameEn:'Wedding campaign',match:i=>i.category==='bridal'||/wedding|bride/.test(itemText(i))},
+ {key:'beauty',nameAr:'حملة الجمال والعناية',nameEn:'Beauty & care campaign',match:i=>['makeup','skincare','hair','nails'].includes(i.category)},
+ {key:'jewelry',nameAr:'حملة المجوهرات',nameEn:'Jewelry campaign',match:i=>i.category==='jewelry'||/jewelry|gold|diamond/.test(itemText(i))},
+ {key:'seasonal',nameAr:'حملة التصاميم الموسمية',nameEn:'Seasonal designs campaign',match:i=>i.source==='design'}
+];
+function campaignFromTemplate(tpl,items,now){
+  const matched=items.filter(tpl.match);
+  const ranked=matched.map(i=>({i,s:analyzeItem(i,now).score})).sort((a,b)=>b.s-a.s);
+  return {templateKey:tpl.key,matched:matched.length,ids:ranked.slice(0,50).map(x=>x.i.id)};
+}
+function qualityCheck(items){
+  const issues=[]; const titleSeen={}, slugSeen={};
+  for(const i of items){
+    const tags=itemTags(i).map(s=>s.toLowerCase());
+    const dupKw=tags.filter((x,idx)=>tags.indexOf(x)!==idx);
+    if(!(i.title||'').trim())issues.push({id:i.id,kind:'empty-title'});
+    if((i.description||'').trim().length<20)issues.push({id:i.id,kind:'short-description'});
+    if(dupKw.length)issues.push({id:i.id,kind:'duplicate-keywords',detail:[...new Set(dupKw)].join(', ')});
+    if(!i.payhip||!isPayhipLink(i.payhip))issues.push({id:i.id,kind:'missing-link'});
+    if(!i.thumb&&!i.preview)issues.push({id:i.id,kind:'no-preview'});
+    if(!i.category)issues.push({id:i.id,kind:'no-category'});
+    const tk=(i.title||'').trim().toLowerCase();
+    if(tk){if(titleSeen[tk])issues.push({id:i.id,kind:'duplicate-title',detail:titleSeen[tk]});else titleSeen[tk]=i.id;}
+    if(i.slug){if(slugSeen[i.slug])issues.push({id:i.id,kind:'duplicate-slug',detail:slugSeen[i.slug]});else slugSeen[i.slug]=i.id;}
+  }
+  const byKind={};issues.forEach(x=>byKind[x.kind]=(byKind[x.kind]||0)+1);
+  return {issues,byKind,affected:new Set(issues.map(x=>x.id)).size,total:items.length};
+}
+function safeQualityFix(i){
+  const before=JSON.stringify({keywords:i.keywords,hashtags:i.hashtags,title:i.title});
+  const seen=new Set();
+  i.keywords=itemTags(i).filter(x=>{const k=x.toLowerCase();if(seen.has(k))return false;seen.add(k);return true;}).join(', ');
+  const hs=new Set();
+  i.hashtags=String(i.hashtags||'').split(/\s+/).filter(x=>{if(!x||hs.has(x.toLowerCase()))return false;hs.add(x.toLowerCase());return true;}).join(' ');
+  i.title=String(i.title||'').replace(/\s+/g,' ').trim();
+  return JSON.stringify({keywords:i.keywords,hashtags:i.hashtags,title:i.title})!==before;
+}
+function salesStats(sales,expenses,items,campaigns){
+  const total=sales.reduce((s,x)=>s+(+x.amount||0),0);
+  const expTotal=(expenses||[]).reduce((s,x)=>s+(+x.amount||0),0);
+  const byProduct={},byMonth={},byCampaign={};
+  for(const s of sales){
+    const pid=s.productId||'unmatched';
+    byProduct[pid]=(byProduct[pid]||{count:0,revenue:0});
+    byProduct[pid].count+=+s.qty||1;byProduct[pid].revenue+=+s.amount||0;
+    const mk=String(s.date||'').slice(0,7)||'unknown';
+    byMonth[mk]=(byMonth[mk]||0)+(+s.amount||0);
+    const ck=s.campaignId||'none';
+    byCampaign[ck]=(byCampaign[ck]||{count:0,revenue:0});
+    byCampaign[ck].count+=+s.qty||1;byCampaign[ck].revenue+=+s.amount||0;
+  }
+  const titleOf=id=>{const it=(items||[]).find(i=>i.id===id);return it?(it.title||it.name):id;};
+  const ranked=Object.keys(byProduct).map(id=>({id,title:titleOf(id),count:byProduct[id].count,revenue:byProduct[id].revenue}))
+    .sort((a,b)=>b.revenue-a.revenue);
+  return {total,count:sales.length,qty:sales.reduce((s,x)=>s+(+x.qty||1),0),
+    average:sales.length?total/sales.length:0,expenses:expTotal,net:total-expTotal,
+    top:ranked.slice(0,10),bottom:ranked.slice(-10).reverse(),
+    byPeriod:Object.keys(byMonth).sort().map(k=>({period:k,revenue:byMonth[k]})),
+    byCampaign:Object.keys(byCampaign).map(k=>{const c=(campaigns||[]).find(x=>x.id===k);
+      return {id:k,name:c?c.name:k,count:byCampaign[k].count,revenue:byCampaign[k].revenue};})};
+}
+function importSalesCSV(text,items){
+  const {records}=parseCSV(text); const out=[];let matched=0;
+  const byId=new Map(),bySite=new Map(),bySlug=new Map();
+  for(const i of items||[]){byId.set(i.id,i);if(i.siteId)bySite.set(String(i.siteId),i);if(i.slug)bySlug.set(i.slug,i);}
+  for(const r of records){
+    const keys=Object.keys(r);const get=(...names)=>{for(const n of names){const k=keys.find(x=>x.toLowerCase()===n);if(k&&r[k])return r[k];}return '';};
+    const ref=get('productid','product id','id','siteid','slug','product','item');
+    const amount=parseFloat(String(get('amount','revenue','price','total','sale')).replace(/[^0-9.\-]/g,''));
+    if(isNaN(amount))continue;
+    const item=byId.get(ref)||bySite.get(String(ref))||bySlug.get(ref)||null;
+    if(item)matched++;
+    out.push({date:get('date','day')||'',productId:item?item.id:'',productRef:ref,
+      amount,qty:parseInt(get('qty','quantity','count'))||1,
+      campaignId:get('campaignid','campaign')||'',note:get('note','notes')||''});
+  }
+  return {sales:out,matched,unmatched:out.length-matched};
+}
+if(typeof module!=='undefined'&&module.exports){
+  Object.assign(module.exports,{CAT_DICT,OCCASION_RULES,USE_RULES,analyzeItem,analyzeOpportunities,
+    stockKeywords,stockMeta,STOCK_TEMPLATES,stockCSV,parseCSV,postVariants,CAMPAIGN_TEMPLATES,
+    campaignFromTemplate,qualityCheck,safeQualityFix,salesStats,importSalesCSV,itemTags});
+}
+
+/* ---------- Phase 3: UI wiring (local only) ---------- */
+let campaigns=[], sales=[], expenses=[], oppCache=null, stockSelection=new Set(), oppSelection=new Set();
