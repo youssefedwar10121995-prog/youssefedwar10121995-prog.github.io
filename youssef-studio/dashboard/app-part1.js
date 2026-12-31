@@ -257,7 +257,7 @@ storage:'Approx. browser storage used',of:'of',imagesShown:'images shown',draftS
 };
 
 /* ---------- IndexedDB ---------- */
-const DB_NAME='youssef-studio-dashboard', DB_VER=3;
+const DB_NAME='youssef-studio-dashboard', DB_VER=4;
 let db=null, lang='ar', settings={storeName:'Youssef Edwar Studio',storeLink:'https://payhip.com/Yousse',watermark:true,watermarkText:'Youssef Edwar',pinHash:''};
 let images=[], products=[], posts=[], logs=[], editingImageId=null, editingProductId=null, editingPostId=null, shownCount=60;
 let reviewItems=[], siteCategories=[];
@@ -266,7 +266,7 @@ const t=k=>(I18N[lang]&&I18N[lang][k])||I18N.ar[k]||k;
 function openDB(){return new Promise((res,rej)=>{
   const r=indexedDB.open(DB_NAME,DB_VER);
   r.onupgradeneeded=e=>{const d=e.target.result;
-    ['images','products','posts','logs','campaigns','sales','expenses','bundles'].forEach(n=>{
+    ['images','products','posts','logs','campaigns','sales','expenses','bundles','autoqueue'].forEach(n=>{
       if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:'id'});});
     if(!d.objectStoreNames.contains('settings'))d.createObjectStore('settings',{keyPath:'key'});};
   r.onsuccess=e=>{db=e.target.result;res(db);};
@@ -347,7 +347,7 @@ function applyLang(){
   document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n);});
   $('searchInput').placeholder=t('searchPh');
   $('lockMsg').textContent=t('lockMsg');$('unlockBtn').textContent=t('unlock');$('lockHint').textContent=t('lockHint');
-  fillPlatformSelects(); refreshAll(); if(typeof applyP3Lang==='function')applyP3Lang();}
+  fillPlatformSelects(); refreshAll(); if(typeof applyP3Lang==='function')applyP3Lang(); if(typeof applyP4Lang==='function')applyP4Lang();}
 function fillPlatformSelects(){
   const opts=Object.keys(PLATFORMS).map(k=>'<option value="'+k+'">'+PLATFORMS[k].name+'</option>').join('');
   const a=$('postPlatform').value,b=$('schPlatform').value;
@@ -564,7 +564,7 @@ async function init(){
   $('sStoreName').value=settings.storeName;$('sStoreLink').value=settings.storeLink;
   $('sWatermark').checked=!!settings.watermark;$('sWatermarkText').value=settings.watermarkText;
   applyLang();
-  await initPhase3(); await initPhase3Additions();
+  await initPhase3(); await initPhase3Additions(); await initPhase4();
   if(settings.pinHash)$('lockScreen').classList.remove('hidden');
   await logEvent('open','dashboard opened'); refreshAll();
 
@@ -709,7 +709,7 @@ async function init(){
       settings:{storeName:settings.storeName,storeLink:settings.storeLink,watermark:settings.watermark,watermarkText:settings.watermarkText},
       images:images.map(i=>{const{original,thumb,preview,...rest}=i;if(i.source==='site'||i.source==='design'){rest.thumb=thumb;rest.preview=preview;}return rest;}),
       reviewItems,siteCategories,
-      products,posts,logs,campaigns,sales,expenses,bundles,taskStates},'studio-backup.json');
+      products,posts,logs,campaigns,sales,expenses,bundles,taskStates,autoQueue,autoSettings},'studio-backup.json');
     logEvent('export','backup');};
   $('exportPackBtn').onclick=()=>{
     exportJSON({app:'youssef-studio-publishing-pack',version:1,exportedAt:new Date().toISOString(),
@@ -740,6 +740,11 @@ async function init(){
       campaigns=await getAll('campaigns');sales=await getAll('sales');expenses=await getAll('expenses');
       for(const bnd of data.bundles||[])await put('bundles',bnd);
       bundles=await getAll('bundles');if(data.taskStates)taskStates=data.taskStates;
+      for(const q of data.autoQueue||[])await put('autoqueue',q);
+      autoQueue=await getAll('autoqueue');
+      if(data.autoSettings){autoSettings=Object.assign(defaultAutoSettings(),data.autoSettings);
+        await put('settings',{key:'autoSettings',value:autoSettings});fillAutoSettingsForm();}
+      renderAutoQueue();
       if(typeof renderBundles==='function'){renderBundles();renderTasks();}
       if(typeof renderCampaigns==='function'){renderCampaigns();renderProfit();}
       await saveSettings();await logEvent('import','backup');
@@ -750,3 +755,172 @@ if(typeof document!=='undefined'){
   document.addEventListener('DOMContentLoaded',()=>init().catch(e=>{
     document.body.insertAdjacentHTML('beforeend','<p style="padding:16px">Error: '+esc(e.message||e)+'</p>');}));}
 
+/* ---------- Phase 3: sales system (pure, Node-tested) ----------
+   Text-data analysis only: titles/descriptions/categories/keywords already
+   stored. No visual/AI image analysis is claimed or performed. */
+const CAT_DICT={
+ portrait:{en:['portrait','face','model','beauty','expression','studio portrait','headshot','person','close up','looking at camera','natural beauty','facial expression','portrait photography','beauty portrait','elegant portrait','confident','youth','skin','eyes','smile'],ar:['بورتريه','وجه','موديل','جمال','تعبير','تصوير بورتريه','شخص','لقطة قريبة','جمال طبيعي','أناقة','ثقة','عيون','ابتسامة','بشرة']},
+ makeup:{en:['makeup','cosmetics','beauty','lipstick','lips','glamour','makeup artist','cosmetic product','beauty salon','glossy lips','eye makeup','foundation','mascara','eyeshadow','beauty industry','makeup application','cosmetology','glam look','beauty portrait','lip gloss'],ar:['مكياج','مستحضرات تجميل','جمال','أحمر شفاه','شفاه','صالون تجميل','لمعان','مكياج عيون','كريم أساس','مسكارا','ظلال عيون','فن المكياج']},
+ skincare:{en:['skincare','skin care','facial','beauty treatment','spa','wellness','healthy skin','cosmetic cream','moisturizer','serum','glowing skin','beauty salon','self care','dermatology','skin treatment','natural beauty','face cream','hydration','beauty routine','spa treatment'],ar:['عناية بالبشرة','بشرة','علاج وجه','سبا','صحة','بشرة صحية','كريم','مرطب','سيروم','بشرة متوهجة','عناية ذاتية','ترطيب']},
+ hair:{en:['hair','hairstyle','hair salon','hairdresser','beauty salon','long hair','hair care','hair coloring','haircut','styling','barber','hair treatment','curly hair','straight hair','hair fashion','beauty','salon','hairdressing','hair styling','glamour'],ar:['شعر','تسريحة شعر','صالون شعر','مصفف شعر','عناية بالشعر','صبغة شعر','قص شعر','تصفيف','شعر طويل','جمال']},
+ nails:{en:['nails','manicure','nail polish','nail art','beauty salon','hands','fingernails','gel nails','nail design','pedicure','nail care','polish','beauty','manicurist','colorful nails','nail studio','glossy nails','hand care','nail fashion','cosmetics'],ar:['أظافر','مانيكير','طلاء أظافر','فن الأظافر','صالون تجميل','يدين','تصميم أظافر','عناية بالأظافر','جمال']},
+ jewelry:{en:['jewelry','jewellery','necklace','earrings','ring','gold','luxury','gemstone','diamond','bracelet','pendant','elegant','fashion accessory','bridal jewelry','gold jewelry','precious','ornament','glamour','luxury lifestyle','jewelry store'],ar:['مجوهرات','قلادة','أقراط','خاتم','ذهب','فخامة','أحجار كريمة','ألماس','سوار','أناقة','إكسسوارات']},
+ fashion:{en:['fashion','style','dress','clothing','model','elegant','fashion photography','outfit','trend','glamour','beauty','apparel','fashion model','stylish','wardrobe','designer','couture','fashion industry','posing','editorial fashion'],ar:['موضة','أسلوب','فستان','ملابس','موديل','أناقة','تصوير موضة','إطلالة','جمال','أزياء']},
+ bridal:{en:['bridal','bride','wedding','wedding dress','marriage','romance','veil','bridal portrait','wedding day','bride portrait','elegant bride','wedding photography','love','celebration','bridal fashion','white dress','wedding ceremony','romantic','bride to be','wedding inspiration'],ar:['عروس','زفاف','فستان زفاف','زواج','رومانسية','طرحة','يوم الزفاف','حب','احتفال','أناقة']},
+ dental:{en:['dental','dentist','teeth','smile','dental clinic','oral health','tooth','whitening','dental care','healthy smile','orthodontics','dental treatment','dentistry','bright smile','oral hygiene','dental office','teeth whitening','happy smile','medical','healthcare'],ar:['أسنان','طبيب أسنان','ابتسامة','عيادة أسنان','صحة الفم','تبييض','عناية بالأسنان','ابتسامة صحية','تقويم أسنان']},
+ sweets:{en:['sweets','dessert','cake','pastry','bakery','sweet food','chocolate','cupcake','confectionery','baking','delicious','sugar','patisserie','dessert photography','food photography','treat','celebration cake','birthday cake','gourmet','sweet shop'],ar:['حلويات','حلوى','كيك','معجنات','مخبز','شوكولاتة','كب كيك','سكر','تصوير طعام','لذيذ']},
+ general:{en:['photography','photo','image','art','creative','design','background','concept','visual','artistic','composition','color','light','studio','digital art','print','poster','wall art','decor','gift'],ar:['تصوير','صورة','فن','إبداع','تصميم','خلفية','لوحة','ديكور','هدية','ألوان']},
+ christmas:{en:['christmas','holiday','festive','winter','christmas gift','holiday season','merry christmas','christmas decoration','seasonal','celebration','christmas print','holiday card','festive season','winter holiday','christmas art','gift idea','december','christmas tree','ornament','joy'],ar:['عيد الميلاد','كريسماس','عطلة','شتاء','هدية','احتفال','زينة','موسمي']}
+};
+const TAG_AR={beauty:'جمال',blue:'أزرق',face:'وجه',model:'موديل',portrait:'بورتريه',soft:'ناعم',cosmetics:'مستحضرات تجميل',gloss:'لمعان',lip:'شفاه',lips:'شفاه',lipstick:'أحمر شفاه',gold:'ذهب',wedding:'زفاف',bride:'عروس',smile:'ابتسامة',hair:'شعر',nails:'أظافر',makeup:'مكياج',skin:'بشرة',dress:'فستان',fashion:'موضة',jewelry:'مجوهرات',christmas:'عيد الميلاد',cake:'كيك',sweet:'حلوى',woman:'امرأة',girl:'فتاة',elegant:'أناقة',luxury:'فخامة',red:'أحمر',pink:'وردي',white:'أبيض',black:'أسود',eyes:'عيون',hand:'يد',hands:'يدين'};
+const OCCASION_RULES=[
+ {key:'christmas',labelAr:'عيد الميلاد',labelEn:'Christmas',months:[11,12],words:['christmas','xmas','santa','reindeer','christmas tree','noel']},
+ {key:'newyear',labelAr:'رأس السنة',labelEn:'New Year',months:[12,1],words:['new year','fireworks','celebration','party','champagne','countdown']},
+ {key:'valentine',labelAr:'عيد الحب',labelEn:"Valentine's",months:[1,2],words:['valentine','romance','romantic','love','heart','couple']},
+ {key:'wedding',labelAr:'الزفاف',labelEn:'Wedding',months:[4,5,6,7,8,9],words:['wedding','bride','bridal','veil','groom','marriage']},
+ {key:'mothersday',labelAr:'عيد الأم',labelEn:"Mother's Day",months:[2,3,5],words:['mother','mom','mothers day','flowers','bouquet']},
+ {key:'summer',labelAr:'الصيف',labelEn:'Summer',months:[5,6,7,8],words:['summer','beach','sea','sun','vacation','pool']},
+ {key:'winter',labelAr:'الشتاء',labelEn:'Winter',months:[11,12,1,2],words:['winter','snow','cold','cozy']},
+ {key:'birthday',labelAr:'أعياد الميلاد',labelEn:'Birthday',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['birthday','cake','party','balloon','celebration']},
+ {key:'beauty',labelAr:'الجمال والعناية',labelEn:'Beauty & Care',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['beauty','makeup','skincare','spa','salon','cosmetics','nails','hair']},
+ {key:'jewelry',labelAr:'المجوهرات',labelEn:'Jewelry',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['jewelry','necklace','earrings','gemstone','bracelet']},
+ {key:'business',labelAr:'الأعمال والتسويق',labelEn:'Business & Marketing',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['business','office','marketing','advertising','commercial','brand','corporate']}
+];
+const USE_RULES=[
+ {key:'social',labelAr:'منشورات سوشيال ميديا',labelEn:'Social media posts',cats:['portrait','makeup','fashion','bridal','jewelry','nails','hair','skincare']},
+ {key:'salon',labelAr:'صالونات ومراكز تجميل',labelEn:'Salons & beauty centers',cats:['makeup','skincare','hair','nails','dental']},
+ {key:'ecommerce',labelAr:'متاجر إلكترونية وإعلانات منتجات',labelEn:'E-commerce & product ads',cats:['jewelry','fashion','sweets','general']},
+ {key:'print',labelAr:'طباعة ولوحات وهدايا',labelEn:'Prints, wall art & gifts',cats:['general','portrait','fashion']},
+ {key:'clinic',labelAr:'عيادات وخدمات صحية',labelEn:'Clinics & health services',cats:['dental','skincare']},
+ {key:'weddingbiz',labelAr:'خدمات زفاف ومناسبات',labelEn:'Wedding & events services',cats:['bridal','jewelry','sweets','fashion']}
+];
+function itemText(i){return ((i.title||'')+' '+(i.description||'')+' '+(i.keywords||'')+' '+(i.category||'')+' '+(i.slug||'').replace(/-/g,' ')).toLowerCase();}
+function itemTags(i){return String(i.keywords||'').split(',').map(s=>s.trim()).filter(Boolean);}
+function analyzeItem(i,now){
+  const txt=itemText(i), tags=itemTags(i), month=(now||new Date()).getMonth()+1;
+  const occasions=OCCASION_RULES.filter(r=>r.words.some(w=>txt.includes(w))||(r.key==='beauty'&&['makeup','skincare','hair','nails'].includes(i.category))||(r.key==='jewelry'&&i.category==='jewelry')||(r.key==='wedding'&&i.category==='bridal'));
+  const uses=USE_RULES.filter(r=>r.cats.includes(i.category));
+  let score=0; const reasons=[];
+  if(i.payhip&&isPayhipLink(i.payhip)){score+=25;reasons.push({ar:'رابط شراء جاهز',en:'Buy link ready'});}
+  else reasons.push({ar:'ينقصه رابط شراء',en:'Missing buy link'});
+  if(tags.length>=6){score+=20;reasons.push({ar:'كلمات مفتاحية غنية ('+tags.length+')',en:'Rich keywords ('+tags.length+')'});}
+  else if(tags.length>=3){score+=10;reasons.push({ar:'كلمات مفتاحية متوسطة ('+tags.length+')',en:'Moderate keywords ('+tags.length+')'});}
+  else reasons.push({ar:'كلمات مفتاحية قليلة ('+tags.length+')',en:'Few keywords ('+tags.length+')'});
+  if((i.title||'').trim().length>=12){score+=15;reasons.push({ar:'عنوان واضح',en:'Clear title'});}
+  if((i.description||'').trim().length>=40){score+=15;reasons.push({ar:'وصف مكتمل',en:'Complete description'});}
+  const seasonal=occasions.filter(o=>o.months.includes(month));
+  if(seasonal.length){score+=25;reasons.push({ar:'مناسب لموسم/مناسبة حالية: '+seasonal.map(o=>o.labelAr).join('، '),en:'Fits current season/occasion: '+seasonal.map(o=>o.labelEn).join(', ')});}
+  else if(occasions.length){score+=8;reasons.push({ar:'له مناسبة موسمية قادمة: '+occasions.map(o=>o.labelAr).join('، '),en:'Has an upcoming occasion: '+occasions.map(o=>o.labelEn).join(', ')});}
+  if(uses.length){score+=10;reasons.push({ar:'استخدام تجاري: '+uses.map(u=>u.labelAr).join('، '),en:'Commercial use: '+uses.map(u=>u.labelEn).join(', ')});}
+  const needs=[];
+  if(!i.payhip)needs.push('no-link');
+  if(tags.length<6)needs.push('few-keywords');
+  if(!(i.title||'').trim())needs.push('no-title');
+  if((i.description||'').trim().length<40)needs.push('short-description');
+  if(!i.thumb&&!i.preview)needs.push('no-preview');
+  return {id:i.id,score:Math.min(100,score),reasons,occasions:occasions.map(o=>o.key),uses:uses.map(u=>u.key),needs};
+}
+function analyzeOpportunities(items,now){
+  const analyzed=items.map(i=>({item:i,a:analyzeItem(i,now)})).sort((x,y)=>y.a.score-x.a.score);
+  const bundleMap={};
+  for(const {item,a} of analyzed){
+    const keys=[...new Set([item.category||'general'].concat(a.occasions))];
+    for(const k of keys){(bundleMap[k]=bundleMap[k]||[]).push(item.id);}
+  }
+  const bundles=Object.keys(bundleMap).filter(k=>bundleMap[k].length>=3)
+    .map(k=>({key:k,count:bundleMap[k].length,ids:bundleMap[k].slice(0,200)}))
+    .sort((x,y)=>y.count-x.count);
+  const needsImprovement=analyzed.filter(x=>x.a.needs.length);
+  const campaignIdeas=bundles.slice(0,8).map(b=>{
+    const occ=OCCASION_RULES.find(o=>o.key===b.key);
+    return {key:b.key,count:b.count,ids:b.ids,
+      nameAr:'حملة '+(occ?occ.labelAr:b.key),nameEn:(occ?occ.labelEn:b.key)+' campaign'};
+  });
+  return {ranked:analyzed,bundles,needsImprovement,campaignIdeas,
+    stats:{total:items.length,withLink:items.filter(i=>i.payhip).length,
+      needs:needsImprovement.length,topScore:analyzed.length?analyzed[0].a.score:0}};
+}
+/* Stock metadata: keywords ONLY from the item's own tags/title/description/
+   slug/category + that category's related dictionary + combinations of the
+   item's own tags. Nothing unrelated is invented to pad the count. */
+function stockKeywords(i,lang,target){
+  target=target||50;
+  const seen=new Set(), out=[];
+  const push=w=>{w=String(w||'').trim().toLowerCase().replace(/\s+/g,' ');
+    if(w&&w.length>1&&!seen.has(w)&&out.length<target){seen.add(w);out.push(w);}};
+  const tags=itemTags(i).map(s=>s.toLowerCase());
+  if(!tags.length&&!(i.title||'').trim())return {keywords:[],count:0,complete:false,warning:'insufficient-data'};
+  const cat=(i.category||'general').toLowerCase();
+  const dict=CAT_DICT[cat]||CAT_DICT.general;
+  if(lang==='ar'){
+    tags.forEach(tg=>{if(TAG_AR[tg])push(TAG_AR[tg]);});
+    (dict.ar||[]).forEach(push);
+    const catAr=(dict.ar||[])[0]||'';
+    tags.forEach(tg=>{if(TAG_AR[tg]&&catAr)push(TAG_AR[tg]+' '+catAr);});
+    (dict.ar||[]).slice(0,8).forEach(w=>push(w+' احترافي'));
+    (dict.ar||[]).forEach(w=>push('صورة '+w));
+    (dict.ar||[]).forEach(w=>push(w+' للبيع'));
+    (dict.ar||[]).forEach((a,x)=>(dict.ar||[]).forEach((b,y)=>{if(y>x&&x<6)push(a+' و'+b);}));
+  }else{
+    tags.forEach(push);
+    String(i.title||'').toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2&&!['the','and','for','with','photo','photograph'].includes(w)).forEach(push);
+    dict.en.forEach(push);
+    const catWord=cat==='general'?'art':cat;
+    tags.forEach(tg=>{if(tg!==catWord)push(tg+' '+catWord);push(tg+' photography');push(tg+' photo');});
+    tags.forEach((a,x)=>tags.forEach((b,y)=>{if(y>x)push(a+' '+b);}));
+    dict.en.forEach(w=>{if(!w.includes(catWord))push(w+' '+catWord);push('professional '+w);});
+    dict.en.slice(0,10).forEach(w=>{push(w+' photography');});
+    tags.forEach(tg=>push('professional '+tg));
+    push(catWord+' photography');push('commercial '+catWord);push(catWord+' advertising');
+    push(catWord+' marketing');push(catWord+' background');push('high resolution '+catWord);
+  }
+  return {keywords:out,count:out.length,complete:out.length>=target,
+    warning:out.length>=target?'':'insufficient-data'};
+}
+function stockMeta(i,lang){
+  const kw=stockKeywords(i,lang,50);
+  const title=(i.title||cleanName(i.name)||'').trim();
+  const cat=i.category||'';
+  let description=(i.description||'').trim();
+  if(description.length<40){
+    description=lang==='ar'
+      ?('صورة «'+title+'»'+(cat?' من تصنيف '+cat:'')+'، مناسبة للاستخدام التجاري والتسويقي حسب شروط الترخيص.')
+      :(title+(cat?' — '+cat+' photograph':' photograph')+', suitable for commercial and marketing use under the licence terms.');
+  }
+  return {id:i.id,filename:(i.slug||i.siteId||i.id)+'.jpg',title,description,
+    keywords:kw.keywords,keywordCount:kw.count,complete:kw.complete,warning:kw.warning,
+    category:cat,payhip:i.payhip||''};
+}
+function csvCell(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
+function csvRow(cells){return cells.map(csvCell).join(',');}
+const STOCK_TEMPLATES={
+ shutterstock:{name:'Shutterstock',headers:['Filename','Description','Keywords','Categories','Editorial','Mature content','illustration'],
+   row:m=>[m.filename,m.description,m.keywords.join(','),m.category,'No','No','No']},
+ adobe:{name:'Adobe Stock',headers:['Filename','Title','Keywords','Category','Releases'],
+   row:m=>[m.filename,m.title,m.keywords.join(','),m.category,'']},
+ dreamstime:{name:'Dreamstime',headers:['Filename','Title','Description','Keywords','Categories'],
+   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]},
+ vecteezy:{name:'Vecteezy',headers:['filename','title','description','keywords','category'],
+   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]},
+ zoonar:{name:'Zoonar',headers:['filename','title','description','keywords','category'],
+   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]}
+};
+function stockCSV(platform,metas){
+  const tpl=STOCK_TEMPLATES[platform]; if(!tpl)throw new Error('unknown platform '+platform);
+  return [csvRow(tpl.headers)].concat(metas.map(m=>csvRow(tpl.row(m)))).join('\n')+'\n';
+}
+function parseCSV(text){
+  const rows=[];let row=[],cell='',q=false;
+  text=String(text||'').replace(/\r\n?/g,'\n');
+  for(let k=0;k<text.length;k++){const c=text[k];
+    if(q){if(c==='"'){if(text[k+1]==='"'){cell+='"';k++;}else q=false;}else cell+=c;}
+    else if(c==='"')q=true;
+    else if(c===','){row.push(cell);cell='';}
+    else if(c==='\n'){row.push(cell);cell='';if(row.some(x=>x.trim()!==''))rows.push(row);row=[];}
+    else cell+=c;}
+  row.push(cell);if(row.some(x=>x.trim()!==''))rows.push(row);
+  if(!rows.length)return {headers:[],records:[]};
+  const headers=rows[0].map(h=>h.trim());
+  const records=rows.slice(1).map(r=>{const o={};headers.forEach((h,idx)=>o[h]=(r[idx]||'').trim());return o;});
+  return {headers,records};
+}
