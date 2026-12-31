@@ -750,37 +750,3 @@ if(typeof document!=='undefined'){
   document.addEventListener('DOMContentLoaded',()=>init().catch(e=>{
     document.body.insertAdjacentHTML('beforeend','<p style="padding:16px">Error: '+esc(e.message||e)+'</p>');}));}
 
-/* ---------- Phase 3: sales system (pure, Node-tested) ----------
-   Text-data analysis only: titles/descriptions/categories/keywords already
-   stored. No visual/AI image analysis is claimed or performed. */
-const CAT_DICT={
- portrait:{en:['portrait','face','model','beauty','expression','studio portrait','headshot','person','close up','looking at camera','natural beauty','facial expression','portrait photography','beauty portrait','elegant portrait','confident','youth','skin','eyes','smile'],ar:['بورتريه','وجه','موديل','جمال','تعبير','تصوير بورتريه','شخص','لقطة قريبة','جمال طبيعي','أناقة','ثقة','عيون','ابتسامة','بشرة']},
- makeup:{en:['makeup','cosmetics','beauty','lipstick','lips','glamour','makeup artist','cosmetic product','beauty salon','glossy lips','eye makeup','foundation','mascara','eyeshadow','beauty industry','makeup application','cosmetology','glam look','beauty portrait','lip gloss'],ar:['مكياج','مستحضرات تجميل','جمال','أحمر شفاه','شفاه','صالون تجميل','لمعان','مكياج عيون','كريم أساس','مسكارا','ظلال عيون','فن المكياج']},
- skincare:{en:['skincare','skin care','facial','beauty treatment','spa','wellness','healthy skin','cosmetic cream','moisturizer','serum','glowing skin','beauty salon','self care','dermatology','skin treatment','natural beauty','face cream','hydration','beauty routine','spa treatment'],ar:['عناية بالبشرة','بشرة','علاج وجه','سبا','صحة','بشرة صحية','كريم','مرطب','سيروم','بشرة متوهجة','عناية ذاتية','ترطيب']},
- hair:{en:['hair','hairstyle','hair salon','hairdresser','beauty salon','long hair','hair care','hair coloring','haircut','styling','barber','hair treatment','curly hair','straight hair','hair fashion','beauty','salon','hairdressing','hair styling','glamour'],ar:['شعر','تسريحة شعر','صالون شعر','مصفف شعر','عناية بالشعر','صبغة شعر','قص شعر','تصفيف','شعر طويل','جمال']},
- nails:{en:['nails','manicure','nail polish','nail art','beauty salon','hands','fingernails','gel nails','nail design','pedicure','nail care','polish','beauty','manicurist','colorful nails','nail studio','glossy nails','hand care','nail fashion','cosmetics'],ar:['أظافر','مانيكير','طلاء أظافر','فن الأظافر','صالون تجميل','يدين','تصميم أظافر','عناية بالأظافر','جمال']},
- jewelry:{en:['jewelry','jewellery','necklace','earrings','ring','gold','luxury','gemstone','diamond','bracelet','pendant','elegant','fashion accessory','bridal jewelry','gold jewelry','precious','ornament','glamour','luxury lifestyle','jewelry store'],ar:['مجوهرات','قلادة','أقراط','خاتم','ذهب','فخامة','أحجار كريمة','ألماس','سوار','أناقة','إكسسوارات']},
- fashion:{en:['fashion','style','dress','clothing','model','elegant','fashion photography','outfit','trend','glamour','beauty','apparel','fashion model','stylish','wardrobe','designer','couture','fashion industry','posing','editorial fashion'],ar:['موضة','أسلوب','فستان','ملابس','موديل','أناقة','تصوير موضة','إطلالة','جمال','أزياء']},
- bridal:{en:['bridal','bride','wedding','wedding dress','marriage','romance','veil','bridal portrait','wedding day','bride portrait','elegant bride','wedding photography','love','celebration','bridal fashion','white dress','wedding ceremony','romantic','bride to be','wedding inspiration'],ar:['عروس','زفاف','فستان زفاف','زواج','رومانسية','طرحة','يوم الزفاف','حب','احتفال','أناقة']},
- dental:{en:['dental','dentist','teeth','smile','dental clinic','oral health','tooth','whitening','dental care','healthy smile','orthodontics','dental treatment','dentistry','bright smile','oral hygiene','dental office','teeth whitening','happy smile','medical','healthcare'],ar:['أسنان','طبيب أسنان','ابتسامة','عيادة أسنان','صحة الفم','تبييض','عناية بالأسنان','ابتسامة صحية','تقويم أسنان']},
- sweets:{en:['sweets','dessert','cake','pastry','bakery','sweet food','chocolate','cupcake','confectionery','baking','delicious','sugar','patisserie','dessert photography','food photography','treat','celebration cake','birthday cake','gourmet','sweet shop'],ar:['حلويات','حلوى','كيك','معجنات','مخبز','شوكولاتة','كب كيك','سكر','تصوير طعام','لذيذ']},
- general:{en:['photography','photo','image','art','creative','design','background','concept','visual','artistic','composition','color','light','studio','digital art','print','poster','wall art','decor','gift'],ar:['تصوير','صورة','فن','إبداع','تصميم','خلفية','لوحة','ديكور','هدية','ألوان']},
- christmas:{en:['christmas','holiday','festive','winter','christmas gift','holiday season','merry christmas','christmas decoration','seasonal','celebration','christmas print','holiday card','festive season','winter holiday','christmas art','gift idea','december','christmas tree','ornament','joy'],ar:['عيد الميلاد','كريسماس','عطلة','شتاء','هدية','احتفال','زينة','موسمي']}
-};
-const TAG_AR={beauty:'جمال',blue:'أزرق',face:'وجه',model:'موديل',portrait:'بورتريه',soft:'ناعم',cosmetics:'مستحضرات تجميل',gloss:'لمعان',lip:'شفاه',lips:'شفاه',lipstick:'أحمر شفاه',gold:'ذهب',wedding:'زفاف',bride:'عروس',smile:'ابتسامة',hair:'شعر',nails:'أظافر',makeup:'مكياج',skin:'بشرة',dress:'فستان',fashion:'موضة',jewelry:'مجوهرات',christmas:'عيد الميلاد',cake:'كيك',sweet:'حلوى',woman:'امرأة',girl:'فتاة',elegant:'أناقة',luxury:'فخامة',red:'أحمر',pink:'وردي',white:'أبيض',black:'أسود',eyes:'عيون',hand:'يد',hands:'يدين'};
-const OCCASION_RULES=[
- {key:'christmas',labelAr:'عيد الميلاد',labelEn:'Christmas',months:[11,12],words:['christmas','xmas','santa','reindeer','christmas tree','noel']},
- {key:'newyear',labelAr:'رأس السنة',labelEn:'New Year',months:[12,1],words:['new year','fireworks','celebration','party','champagne','countdown']},
- {key:'valentine',labelAr:'عيد الحب',labelEn:"Valentine's",months:[1,2],words:['valentine','romance','romantic','love','heart','couple']},
- {key:'wedding',labelAr:'الزفاف',labelEn:'Wedding',months:[4,5,6,7,8,9],words:['wedding','bride','bridal','veil','groom','marriage']},
- {key:'mothersday',labelAr:'عيد الأم',labelEn:"Mother's Day",months:[2,3,5],words:['mother','mom','mothers day','flowers','bouquet']},
- {key:'summer',labelAr:'الصيف',labelEn:'Summer',months:[5,6,7,8],words:['summer','beach','sea','sun','vacation','pool']},
- {key:'winter',labelAr:'الشتاء',labelEn:'Winter',months:[11,12,1,2],words:['winter','snow','cold','cozy']},
- {key:'birthday',labelAr:'أعياد الميلاد',labelEn:'Birthday',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['birthday','cake','party','balloon','celebration']},
- {key:'beauty',labelAr:'الجمال والعناية',labelEn:'Beauty & Care',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['beauty','makeup','skincare','spa','salon','cosmetics','nails','hair']},
- {key:'jewelry',labelAr:'المجوهرات',labelEn:'Jewelry',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['jewelry','necklace','earrings','gemstone','bracelet']},
- {key:'business',labelAr:'الأعمال والتسويق',labelEn:'Business & Marketing',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['business','office','marketing','advertising','commercial','brand','corporate']}
-];
-const USE_RULES=[
- {key:'social',labelAr:'منشورات سوشيال ميديا',labelEn:'Social media posts',cats:['portrait','makeup','fashion','bridal','jewelry','nails','hair','skincare']},
- {key:'salon',labelAr:'صالونات ومراكز تجميل',labelEn:'Salons & beauty centers',cats:['makeup','skincare','hair','nails','dental']},
