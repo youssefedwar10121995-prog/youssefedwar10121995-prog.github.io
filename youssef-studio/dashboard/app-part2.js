@@ -1,172 +1,3 @@
-/* ---------- Phase 3: sales system (pure, Node-tested) ----------
-   Text-data analysis only: titles/descriptions/categories/keywords already
-   stored. No visual/AI image analysis is claimed or performed. */
-const CAT_DICT={
- portrait:{en:['portrait','face','model','beauty','expression','studio portrait','headshot','person','close up','looking at camera','natural beauty','facial expression','portrait photography','beauty portrait','elegant portrait','confident','youth','skin','eyes','smile'],ar:['بورتريه','وجه','موديل','جمال','تعبير','تصوير بورتريه','شخص','لقطة قريبة','جمال طبيعي','أناقة','ثقة','عيون','ابتسامة','بشرة']},
- makeup:{en:['makeup','cosmetics','beauty','lipstick','lips','glamour','makeup artist','cosmetic product','beauty salon','glossy lips','eye makeup','foundation','mascara','eyeshadow','beauty industry','makeup application','cosmetology','glam look','beauty portrait','lip gloss'],ar:['مكياج','مستحضرات تجميل','جمال','أحمر شفاه','شفاه','صالون تجميل','لمعان','مكياج عيون','كريم أساس','مسكارا','ظلال عيون','فن المكياج']},
- skincare:{en:['skincare','skin care','facial','beauty treatment','spa','wellness','healthy skin','cosmetic cream','moisturizer','serum','glowing skin','beauty salon','self care','dermatology','skin treatment','natural beauty','face cream','hydration','beauty routine','spa treatment'],ar:['عناية بالبشرة','بشرة','علاج وجه','سبا','صحة','بشرة صحية','كريم','مرطب','سيروم','بشرة متوهجة','عناية ذاتية','ترطيب']},
- hair:{en:['hair','hairstyle','hair salon','hairdresser','beauty salon','long hair','hair care','hair coloring','haircut','styling','barber','hair treatment','curly hair','straight hair','hair fashion','beauty','salon','hairdressing','hair styling','glamour'],ar:['شعر','تسريحة شعر','صالون شعر','مصفف شعر','عناية بالشعر','صبغة شعر','قص شعر','تصفيف','شعر طويل','جمال']},
- nails:{en:['nails','manicure','nail polish','nail art','beauty salon','hands','fingernails','gel nails','nail design','pedicure','nail care','polish','beauty','manicurist','colorful nails','nail studio','glossy nails','hand care','nail fashion','cosmetics'],ar:['أظافر','مانيكير','طلاء أظافر','فن الأظافر','صالون تجميل','يدين','تصميم أظافر','عناية بالأظافر','جمال']},
- jewelry:{en:['jewelry','jewellery','necklace','earrings','ring','gold','luxury','gemstone','diamond','bracelet','pendant','elegant','fashion accessory','bridal jewelry','gold jewelry','precious','ornament','glamour','luxury lifestyle','jewelry store'],ar:['مجوهرات','قلادة','أقراط','خاتم','ذهب','فخامة','أحجار كريمة','ألماس','سوار','أناقة','إكسسوارات']},
- fashion:{en:['fashion','style','dress','clothing','model','elegant','fashion photography','outfit','trend','glamour','beauty','apparel','fashion model','stylish','wardrobe','designer','couture','fashion industry','posing','editorial fashion'],ar:['موضة','أسلوب','فستان','ملابس','موديل','أناقة','تصوير موضة','إطلالة','جمال','أزياء']},
- bridal:{en:['bridal','bride','wedding','wedding dress','marriage','romance','veil','bridal portrait','wedding day','bride portrait','elegant bride','wedding photography','love','celebration','bridal fashion','white dress','wedding ceremony','romantic','bride to be','wedding inspiration'],ar:['عروس','زفاف','فستان زفاف','زواج','رومانسية','طرحة','يوم الزفاف','حب','احتفال','أناقة']},
- dental:{en:['dental','dentist','teeth','smile','dental clinic','oral health','tooth','whitening','dental care','healthy smile','orthodontics','dental treatment','dentistry','bright smile','oral hygiene','dental office','teeth whitening','happy smile','medical','healthcare'],ar:['أسنان','طبيب أسنان','ابتسامة','عيادة أسنان','صحة الفم','تبييض','عناية بالأسنان','ابتسامة صحية','تقويم أسنان']},
- sweets:{en:['sweets','dessert','cake','pastry','bakery','sweet food','chocolate','cupcake','confectionery','baking','delicious','sugar','patisserie','dessert photography','food photography','treat','celebration cake','birthday cake','gourmet','sweet shop'],ar:['حلويات','حلوى','كيك','معجنات','مخبز','شوكولاتة','كب كيك','سكر','تصوير طعام','لذيذ']},
- general:{en:['photography','photo','image','art','creative','design','background','concept','visual','artistic','composition','color','light','studio','digital art','print','poster','wall art','decor','gift'],ar:['تصوير','صورة','فن','إبداع','تصميم','خلفية','لوحة','ديكور','هدية','ألوان']},
- christmas:{en:['christmas','holiday','festive','winter','christmas gift','holiday season','merry christmas','christmas decoration','seasonal','celebration','christmas print','holiday card','festive season','winter holiday','christmas art','gift idea','december','christmas tree','ornament','joy'],ar:['عيد الميلاد','كريسماس','عطلة','شتاء','هدية','احتفال','زينة','موسمي']}
-};
-const TAG_AR={beauty:'جمال',blue:'أزرق',face:'وجه',model:'موديل',portrait:'بورتريه',soft:'ناعم',cosmetics:'مستحضرات تجميل',gloss:'لمعان',lip:'شفاه',lips:'شفاه',lipstick:'أحمر شفاه',gold:'ذهب',wedding:'زفاف',bride:'عروس',smile:'ابتسامة',hair:'شعر',nails:'أظافر',makeup:'مكياج',skin:'بشرة',dress:'فستان',fashion:'موضة',jewelry:'مجوهرات',christmas:'عيد الميلاد',cake:'كيك',sweet:'حلوى',woman:'امرأة',girl:'فتاة',elegant:'أناقة',luxury:'فخامة',red:'أحمر',pink:'وردي',white:'أبيض',black:'أسود',eyes:'عيون',hand:'يد',hands:'يدين'};
-const OCCASION_RULES=[
- {key:'christmas',labelAr:'عيد الميلاد',labelEn:'Christmas',months:[11,12],words:['christmas','xmas','santa','reindeer','christmas tree','noel']},
- {key:'newyear',labelAr:'رأس السنة',labelEn:'New Year',months:[12,1],words:['new year','fireworks','celebration','party','champagne','countdown']},
- {key:'valentine',labelAr:'عيد الحب',labelEn:"Valentine's",months:[1,2],words:['valentine','romance','romantic','love','heart','couple']},
- {key:'wedding',labelAr:'الزفاف',labelEn:'Wedding',months:[4,5,6,7,8,9],words:['wedding','bride','bridal','veil','groom','marriage']},
- {key:'mothersday',labelAr:'عيد الأم',labelEn:"Mother's Day",months:[2,3,5],words:['mother','mom','mothers day','flowers','bouquet']},
- {key:'summer',labelAr:'الصيف',labelEn:'Summer',months:[5,6,7,8],words:['summer','beach','sea','sun','vacation','pool']},
- {key:'winter',labelAr:'الشتاء',labelEn:'Winter',months:[11,12,1,2],words:['winter','snow','cold','cozy']},
- {key:'birthday',labelAr:'أعياد الميلاد',labelEn:'Birthday',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['birthday','cake','party','balloon','celebration']},
- {key:'beauty',labelAr:'الجمال والعناية',labelEn:'Beauty & Care',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['beauty','makeup','skincare','spa','salon','cosmetics','nails','hair']},
- {key:'jewelry',labelAr:'المجوهرات',labelEn:'Jewelry',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['jewelry','necklace','earrings','gemstone','bracelet']},
- {key:'business',labelAr:'الأعمال والتسويق',labelEn:'Business & Marketing',months:[1,2,3,4,5,6,7,8,9,10,11,12],words:['business','office','marketing','advertising','commercial','brand','corporate']}
-];
-const USE_RULES=[
- {key:'social',labelAr:'منشورات سوشيال ميديا',labelEn:'Social media posts',cats:['portrait','makeup','fashion','bridal','jewelry','nails','hair','skincare']},
- {key:'salon',labelAr:'صالونات ومراكز تجميل',labelEn:'Salons & beauty centers',cats:['makeup','skincare','hair','nails','dental']},
- {key:'ecommerce',labelAr:'متاجر إلكترونية وإعلانات منتجات',labelEn:'E-commerce & product ads',cats:['jewelry','fashion','sweets','general']},
- {key:'print',labelAr:'طباعة ولوحات وهدايا',labelEn:'Prints, wall art & gifts',cats:['general','portrait','fashion']},
- {key:'clinic',labelAr:'عيادات وخدمات صحية',labelEn:'Clinics & health services',cats:['dental','skincare']},
- {key:'weddingbiz',labelAr:'خدمات زفاف ومناسبات',labelEn:'Wedding & events services',cats:['bridal','jewelry','sweets','fashion']}
-];
-function itemText(i){return ((i.title||'')+' '+(i.description||'')+' '+(i.keywords||'')+' '+(i.category||'')+' '+(i.slug||'').replace(/-/g,' ')).toLowerCase();}
-function itemTags(i){return String(i.keywords||'').split(',').map(s=>s.trim()).filter(Boolean);}
-function analyzeItem(i,now){
-  const txt=itemText(i), tags=itemTags(i), month=(now||new Date()).getMonth()+1;
-  const occasions=OCCASION_RULES.filter(r=>r.words.some(w=>txt.includes(w))||(r.key==='beauty'&&['makeup','skincare','hair','nails'].includes(i.category))||(r.key==='jewelry'&&i.category==='jewelry')||(r.key==='wedding'&&i.category==='bridal'));
-  const uses=USE_RULES.filter(r=>r.cats.includes(i.category));
-  let score=0; const reasons=[];
-  if(i.payhip&&isPayhipLink(i.payhip)){score+=25;reasons.push({ar:'رابط شراء جاهز',en:'Buy link ready'});}
-  else reasons.push({ar:'ينقصه رابط شراء',en:'Missing buy link'});
-  if(tags.length>=6){score+=20;reasons.push({ar:'كلمات مفتاحية غنية ('+tags.length+')',en:'Rich keywords ('+tags.length+')'});}
-  else if(tags.length>=3){score+=10;reasons.push({ar:'كلمات مفتاحية متوسطة ('+tags.length+')',en:'Moderate keywords ('+tags.length+')'});}
-  else reasons.push({ar:'كلمات مفتاحية قليلة ('+tags.length+')',en:'Few keywords ('+tags.length+')'});
-  if((i.title||'').trim().length>=12){score+=15;reasons.push({ar:'عنوان واضح',en:'Clear title'});}
-  if((i.description||'').trim().length>=40){score+=15;reasons.push({ar:'وصف مكتمل',en:'Complete description'});}
-  const seasonal=occasions.filter(o=>o.months.includes(month));
-  if(seasonal.length){score+=25;reasons.push({ar:'مناسب لموسم/مناسبة حالية: '+seasonal.map(o=>o.labelAr).join('، '),en:'Fits current season/occasion: '+seasonal.map(o=>o.labelEn).join(', ')});}
-  else if(occasions.length){score+=8;reasons.push({ar:'له مناسبة موسمية قادمة: '+occasions.map(o=>o.labelAr).join('، '),en:'Has an upcoming occasion: '+occasions.map(o=>o.labelEn).join(', ')});}
-  if(uses.length){score+=10;reasons.push({ar:'استخدام تجاري: '+uses.map(u=>u.labelAr).join('، '),en:'Commercial use: '+uses.map(u=>u.labelEn).join(', ')});}
-  const needs=[];
-  if(!i.payhip)needs.push('no-link');
-  if(tags.length<6)needs.push('few-keywords');
-  if(!(i.title||'').trim())needs.push('no-title');
-  if((i.description||'').trim().length<40)needs.push('short-description');
-  if(!i.thumb&&!i.preview)needs.push('no-preview');
-  return {id:i.id,score:Math.min(100,score),reasons,occasions:occasions.map(o=>o.key),uses:uses.map(u=>u.key),needs};
-}
-function analyzeOpportunities(items,now){
-  const analyzed=items.map(i=>({item:i,a:analyzeItem(i,now)})).sort((x,y)=>y.a.score-x.a.score);
-  const bundleMap={};
-  for(const {item,a} of analyzed){
-    const keys=[...new Set([item.category||'general'].concat(a.occasions))];
-    for(const k of keys){(bundleMap[k]=bundleMap[k]||[]).push(item.id);}
-  }
-  const bundles=Object.keys(bundleMap).filter(k=>bundleMap[k].length>=3)
-    .map(k=>({key:k,count:bundleMap[k].length,ids:bundleMap[k].slice(0,200)}))
-    .sort((x,y)=>y.count-x.count);
-  const needsImprovement=analyzed.filter(x=>x.a.needs.length);
-  const campaignIdeas=bundles.slice(0,8).map(b=>{
-    const occ=OCCASION_RULES.find(o=>o.key===b.key);
-    return {key:b.key,count:b.count,ids:b.ids,
-      nameAr:'حملة '+(occ?occ.labelAr:b.key),nameEn:(occ?occ.labelEn:b.key)+' campaign'};
-  });
-  return {ranked:analyzed,bundles,needsImprovement,campaignIdeas,
-    stats:{total:items.length,withLink:items.filter(i=>i.payhip).length,
-      needs:needsImprovement.length,topScore:analyzed.length?analyzed[0].a.score:0}};
-}
-/* Stock metadata: keywords ONLY from the item's own tags/title/description/
-   slug/category + that category's related dictionary + combinations of the
-   item's own tags. Nothing unrelated is invented to pad the count. */
-function stockKeywords(i,lang,target){
-  target=target||50;
-  const seen=new Set(), out=[];
-  const push=w=>{w=String(w||'').trim().toLowerCase().replace(/\s+/g,' ');
-    if(w&&w.length>1&&!seen.has(w)&&out.length<target){seen.add(w);out.push(w);}};
-  const tags=itemTags(i).map(s=>s.toLowerCase());
-  if(!tags.length&&!(i.title||'').trim())return {keywords:[],count:0,complete:false,warning:'insufficient-data'};
-  const cat=(i.category||'general').toLowerCase();
-  const dict=CAT_DICT[cat]||CAT_DICT.general;
-  if(lang==='ar'){
-    tags.forEach(tg=>{if(TAG_AR[tg])push(TAG_AR[tg]);});
-    (dict.ar||[]).forEach(push);
-    const catAr=(dict.ar||[])[0]||'';
-    tags.forEach(tg=>{if(TAG_AR[tg]&&catAr)push(TAG_AR[tg]+' '+catAr);});
-    (dict.ar||[]).slice(0,8).forEach(w=>push(w+' احترافي'));
-    (dict.ar||[]).forEach(w=>push('صورة '+w));
-    (dict.ar||[]).forEach(w=>push(w+' للبيع'));
-    (dict.ar||[]).forEach((a,x)=>(dict.ar||[]).forEach((b,y)=>{if(y>x&&x<6)push(a+' و'+b);}));
-  }else{
-    tags.forEach(push);
-    String(i.title||'').toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2&&!['the','and','for','with','photo','photograph'].includes(w)).forEach(push);
-    dict.en.forEach(push);
-    const catWord=cat==='general'?'art':cat;
-    tags.forEach(tg=>{if(tg!==catWord)push(tg+' '+catWord);push(tg+' photography');push(tg+' photo');});
-    tags.forEach((a,x)=>tags.forEach((b,y)=>{if(y>x)push(a+' '+b);}));
-    dict.en.forEach(w=>{if(!w.includes(catWord))push(w+' '+catWord);push('professional '+w);});
-    dict.en.slice(0,10).forEach(w=>{push(w+' photography');});
-    tags.forEach(tg=>push('professional '+tg));
-    push(catWord+' photography');push('commercial '+catWord);push(catWord+' advertising');
-    push(catWord+' marketing');push(catWord+' background');push('high resolution '+catWord);
-  }
-  return {keywords:out,count:out.length,complete:out.length>=target,
-    warning:out.length>=target?'':'insufficient-data'};
-}
-function stockMeta(i,lang){
-  const kw=stockKeywords(i,lang,50);
-  const title=(i.title||cleanName(i.name)||'').trim();
-  const cat=i.category||'';
-  let description=(i.description||'').trim();
-  if(description.length<40){
-    description=lang==='ar'
-      ?('صورة «'+title+'»'+(cat?' من تصنيف '+cat:'')+'، مناسبة للاستخدام التجاري والتسويقي حسب شروط الترخيص.')
-      :(title+(cat?' — '+cat+' photograph':' photograph')+', suitable for commercial and marketing use under the licence terms.');
-  }
-  return {id:i.id,filename:(i.slug||i.siteId||i.id)+'.jpg',title,description,
-    keywords:kw.keywords,keywordCount:kw.count,complete:kw.complete,warning:kw.warning,
-    category:cat,payhip:i.payhip||''};
-}
-function csvCell(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
-function csvRow(cells){return cells.map(csvCell).join(',');}
-const STOCK_TEMPLATES={
- shutterstock:{name:'Shutterstock',headers:['Filename','Description','Keywords','Categories','Editorial','Mature content','illustration'],
-   row:m=>[m.filename,m.description,m.keywords.join(','),m.category,'No','No','No']},
- adobe:{name:'Adobe Stock',headers:['Filename','Title','Keywords','Category','Releases'],
-   row:m=>[m.filename,m.title,m.keywords.join(','),m.category,'']},
- dreamstime:{name:'Dreamstime',headers:['Filename','Title','Description','Keywords','Categories'],
-   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]},
- vecteezy:{name:'Vecteezy',headers:['filename','title','description','keywords','category'],
-   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]},
- zoonar:{name:'Zoonar',headers:['filename','title','description','keywords','category'],
-   row:m=>[m.filename,m.title,m.description,m.keywords.join(','),m.category]}
-};
-function stockCSV(platform,metas){
-  const tpl=STOCK_TEMPLATES[platform]; if(!tpl)throw new Error('unknown platform '+platform);
-  return [csvRow(tpl.headers)].concat(metas.map(m=>csvRow(tpl.row(m)))).join('\n')+'\n';
-}
-function parseCSV(text){
-  const rows=[];let row=[],cell='',q=false;
-  text=String(text||'').replace(/\r\n?/g,'\n');
-  for(let k=0;k<text.length;k++){const c=text[k];
-    if(q){if(c==='"'){if(text[k+1]==='"'){cell+='"';k++;}else q=false;}else cell+=c;}
-    else if(c==='"')q=true;
-    else if(c===','){row.push(cell);cell='';}
-    else if(c==='\n'){row.push(cell);cell='';if(row.some(x=>x.trim()!==''))rows.push(row);row=[];}
-    else cell+=c;}
-  row.push(cell);if(row.some(x=>x.trim()!==''))rows.push(row);
-  if(!rows.length)return {headers:[],records:[]};
-  const headers=rows[0].map(h=>h.trim());
-  const records=rows.slice(1).map(r=>{const o={};headers.forEach((h,idx)=>o[h]=(r[idx]||'').trim());return o;});
-  return {headers,records};
-}
 function postVariants(platform,i,lang,storeLink){
   const base=postText(platform,i,lang,storeLink);
   const title=i.title||cleanName(i.name)||'Photo', link=i.payhip||storeLink||'';
@@ -878,4 +709,278 @@ async function initPhase3Additions(){
   $('refreshPerfBtn').onclick=()=>{renderPerformance();renderRemarketing();};
   $('refreshTasksBtn').onclick=renderTasks;
   renderBundles();renderBulkCount();renderPerformance();renderRemarketing();renderTasks();
+}
+
+/* ---------- Phase 4: auto-posting engine (pure, Node-tested) ----------
+   HONEST LIMIT: this dashboard alone cannot publish, and cannot run while
+   the browser is closed. It builds a real schedule/queue with correct
+   Payhip links and exports it. Actual independent publishing happens via
+   Muse's scheduled publishing for Instagram/Facebook, or via official
+   platform integrations that require a developer app and access secrets
+   stored securely OUTSIDE this repository. No keys/secrets live here. */
+const AUTO_PLATFORMS=[
+ {key:'instagram',name:'Instagram',auto:true,viaAr:'نشر فعلي عبر جدولة Muse',viaEn:'Real publishing via Muse scheduling',developerApp:false,secrets:false,free:true},
+ {key:'facebook',name:'Facebook Pages',auto:true,viaAr:'نشر فعلي عبر جدولة Muse',viaEn:'Real publishing via Muse scheduling',developerApp:false,secrets:false,free:true},
+ {key:'pinterest',name:'Pinterest',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا تطبيق مطور وأسرار وصول',viaEn:'No free auto-publishing without a developer app and access secrets',developerApp:true,secrets:true,free:false},
+ {key:'tiktok',name:'TikTok',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا تطبيق مطور وموافقة وأسرار وصول',viaEn:'No free auto-publishing without a developer app, approval and access secrets',developerApp:true,secrets:true,free:false},
+ {key:'youtube',name:'YouTube Shorts',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا مشروع مطور وأسرار وصول',viaEn:'No free auto-publishing without a developer project and access secrets',developerApp:true,secrets:true,free:false},
+ {key:'x',name:'X',auto:false,viaAr:'النشر عبر API مدفوع/مقيد ويحتاج أسرار وصول',viaEn:'API posting is paid/restricted and needs access secrets',developerApp:true,secrets:true,free:false},
+ {key:'linkedin',name:'LinkedIn',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا تطبيق مطور وموافقة وأسرار وصول',viaEn:'No free auto-publishing without a developer app, approval and access secrets',developerApp:true,secrets:true,free:false},
+ {key:'threads',name:'Threads',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا تطبيق مطور وأسرار وصول',viaEn:'No free auto-publishing without a developer app and access secrets',developerApp:true,secrets:true,free:false},
+ {key:'telegram',name:'Telegram',auto:false,viaAr:'يحتاج بوتًا ورمز وصول (سر) — غير مخزن هنا',viaEn:'Needs a bot and access token (a secret) — not stored here',developerApp:true,secrets:true,free:false},
+ {key:'whatsapp',name:'WhatsApp Business',auto:false,viaAr:'غير متاح تلقائيًا مجانًا بلا منصة أعمال وأسرار وصول',viaEn:'No free auto-publishing without a business platform and access secrets',developerApp:true,secrets:true,free:false}
+];
+function defaultAutoSettings(){
+  return {enabled:false,approved:false,perDay:2,days:[0,1,2,3,4,5,6],
+    times:['10:00','19:00'],platforms:['instagram','facebook'],
+    noRepeatDays:30,remarketingEvery:3,lang:'ar'};
+}
+function validateAutoSettings(s){
+  const errors=[];
+  if(!s)errors.push('no-settings');
+  else{
+    if(s.enabled&&!s.approved)errors.push('approval-required');
+    if(!(s.perDay>=1&&s.perDay<=20))errors.push('perDay-range');
+    if(!Array.isArray(s.days)||!s.days.length)errors.push('no-days');
+    if(!Array.isArray(s.times)||!s.times.length)errors.push('no-times');
+    const ok=(s.platforms||[]).filter(p=>AUTO_PLATFORMS.some(a=>a.key===p&&a.auto));
+    if(s.enabled&&!ok.length)errors.push('no-auto-platform');
+  }
+  return {ok:!errors.length,errors};
+}
+function recentAutoItemIds(queue,now,noRepeatDays){
+  const cutoff=new Date(now).getTime()-(noRepeatDays||30)*864e5;
+  const ids=new Set();
+  for(const q of queue||[]){
+    if(['scheduled','published','retry'].includes(q.status)&&new Date(q.when).getTime()>=cutoff)
+      ids.add(q.itemId);
+  }
+  return ids;
+}
+function selectAutoProducts(items,opts){
+  opts=opts||{}; const now=opts.now||new Date(), count=opts.count||14;
+  const recent=recentAutoItemIds(opts.queue||[],now,opts.noRepeatDays);
+  const eligible=(items||[]).filter(i=>i.payhip&&isPayhipLink(i.payhip)&&!recent.has(i.id));
+  const ranked=eligible.map(i=>({item:i,a:analyzeItem(i,now)}))
+    .sort((x,y)=>y.a.score-x.a.score);
+  const remIds=new Set(remarketingList(eligible,opts.sales||[],opts.campaigns||[],opts.posts||[],eligible.length)
+    .items.map(x=>x.item.id));
+  const picked=[], used=new Set(), catCount={};
+  const every=Math.max(0,opts.remarketingEvery==null?3:opts.remarketingEvery);
+  const take=(cand,reason)=>{
+    if(!cand||used.has(cand.item.id))return false;
+    used.add(cand.item.id);catCount[cand.item.category||'general']=(catCount[cand.item.category||'general']||0)+1;
+    picked.push({item:cand.item,score:cand.a.score,reasons:cand.a.reasons,occasions:cand.a.occasions,
+      remarketing:remIds.has(cand.item.id),pickReason:reason});
+    return true;
+  };
+  while(picked.length<count){
+    const slot=picked.length+1;
+    let cand=null,reason='top-opportunity';
+    if(every&&slot%every===0){
+      cand=ranked.find(c=>!used.has(c.item.id)&&remIds.has(c.item.id));
+      if(cand)reason='remarketing-no-interest';
+    }
+    if(!cand){
+      /* diversity: prefer high score with category penalty */
+      cand=ranked.filter(c=>!used.has(c.item.id))
+        .sort((x,y)=>(y.a.score-(catCount[y.item.category||'general']||0)*12)-
+                      (x.a.score-(catCount[x.item.category||'general']||0)*12))[0];
+      if(cand&&(catCount[cand.item.category||'general']||0)===0)reason='top-opportunity-diverse-category';
+    }
+    if(!take(cand,reason))break;
+  }
+  return {picked,eligible:eligible.length,excludedRecent:recent.size,
+    remarketingPool:remIds.size};
+}
+function buildAutoSchedule(items,settings,existingQueue,now,storeLink,ctx){
+  settings=Object.assign(defaultAutoSettings(),settings||{});
+  const v=validateAutoSettings(settings);
+  if(!settings.enabled)return {entries:[],reason:'disabled',validation:v};
+  if(!v.ok)return {entries:[],reason:v.errors[0],validation:v};
+  now=now||new Date(); ctx=ctx||{};
+  const platforms=settings.platforms.filter(p=>AUTO_PLATFORMS.some(a=>a.key===p&&a.auto));
+  const slots=[];
+  for(let d=0;d<7&&slots.length<settings.perDay*7;d++){
+    const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+d);
+    if(!settings.days.includes(day.getDay()))continue;
+    for(const tm of settings.times.slice(0,settings.perDay)){
+      const [hh,mm]=String(tm).split(':').map(Number);
+      const when=new Date(day.getFullYear(),day.getMonth(),day.getDate(),hh||10,mm||0);
+      if(when>now)slots.push(when);
+      if(slots.length>=settings.perDay*7)break;
+    }
+  }
+  const sel=selectAutoProducts(items,{count:slots.length,queue:existingQueue||[],now,
+    noRepeatDays:settings.noRepeatDays,remarketingEvery:settings.remarketingEvery,
+    sales:ctx.sales,campaigns:ctx.campaigns,posts:ctx.posts});
+  const entries=slots.slice(0,sel.picked.length).map((when,idx)=>{
+    const p=sel.picked[idx], platform=platforms[idx%platforms.length], variant=idx%3;
+    const text=postVariants(platform,p.item,settings.lang||'ar',storeLink)[variant];
+    return {id:'auto-'+when.getTime()+'-'+p.item.id.replace(/[^a-z0-9]+/gi,'-')+'-'+platform,
+      itemId:p.item.id,title:p.item.title||p.item.name||'',category:p.item.category||'',
+      platform,when:when.toISOString(),variant,text,payhip:p.item.payhip,
+      previewPath:p.item.previewPath||'',status:'scheduled',attempts:0,
+      score:p.score,pickReason:p.pickReason,remarketing:p.remarketing,
+      occasions:p.occasions,resultNote:'',createdAt:new Date(now).toISOString()};
+  });
+  return {entries,reason:'',validation:v,selection:{eligible:sel.eligible,
+    excludedRecent:sel.excludedRecent,remarketingPool:sel.remarketingPool,slots:slots.length}};
+}
+function applyAutoControl(queue,action,id,note,now){
+  now=now||new Date(); let changed=0;
+  const out=(queue||[]).map(q=>{
+    const c=Object.assign({},q);
+    if(action==='pause-all'&&c.status==='scheduled'){c.status='paused';changed++;}
+    else if(action==='resume-all'&&c.status==='paused'){c.status='scheduled';changed++;}
+    else if(c.id===id){
+      if(action==='pause'&&c.status==='scheduled'){c.status='paused';changed++;}
+      else if(action==='resume'&&c.status==='paused'){c.status='scheduled';changed++;}
+      else if(action==='mark-published'){c.status='published';c.publishedAt=now.toISOString();c.resultNote=note||'';changed++;}
+      else if(action==='mark-failed'){c.status='failed';c.attempts=(c.attempts||0)+1;c.resultNote=note||'';changed++;}
+      else if(action==='retry'&&c.status==='failed'){c.status='retry';c.attempts=(c.attempts||0)+1;changed++;}
+    }
+    return c;
+  });
+  return {queue:out,changed};
+}
+function autoQueueCSV(queue){
+  const head=['id','when','platform','itemId','title','category','variant','status','attempts','payhip','text'];
+  return [csvRow(head)].concat((queue||[]).map(q=>csvRow([q.id,q.when,q.platform,q.itemId,
+    q.title,q.category,q.variant,q.status,q.attempts,q.payhip,q.text]))).join('\n')+'\n';
+}
+function autoQueueExport(queue,settings){
+  return {app:'youssef-studio-auto-queue',version:1,exportedAt:new Date().toISOString(),
+    note:'Schedule for Muse scheduled publishing (Instagram/Facebook). Dashboard alone does not publish.',
+    settings:Object.assign(defaultAutoSettings(),settings||{}),queue:queue||[]};
+}
+if(typeof module!=='undefined'&&module.exports){
+  Object.assign(module.exports,{AUTO_PLATFORMS,defaultAutoSettings,validateAutoSettings,
+    recentAutoItemIds,selectAutoProducts,buildAutoSchedule,applyAutoControl,autoQueueCSV,autoQueueExport});
+}
+
+/* ---------- Phase 4: UI ---------- */
+let autoQueue=[], autoSettings=defaultAutoSettings();
+const P4={
+ ar:{navAuto:'النشر التلقائي',title:'🚀 النشر التلقائي والتسويق المستقل',
+  honest:'⚠️ بصراحة: اللوحة وحدها لا تنشر ولا تعمل عند إغلاق المتصفح. هي تبني جدولًا حقيقيًا بمنتجات وروابط Payhip الصحيحة وتصدّره. النشر الفعلي المستقل يتم بجدولة Muse لإنستجرام وفيسبوك، أو بتكاملات رسمية تحتاج تطبيق مطور وأسرار وصول محفوظة بأمان خارج المستودع — لا مفاتيح هنا أبدًا.',
+  settings:'إعدادات النشر',enabled:'تفعيل النشر التلقائي',approved:'أوافق على إعدادات النشر الأولية (موافقة أولية قبل التفعيل)',
+  perDay:'منشورات يوميًا',noRepeat:'منع تكرار المنتج (أيام)',remarkEvery:'إعادة تسويق كل كم منشور (0=إيقاف)',
+  days:'أيام النشر',times:'أوقات النشر (HH:MM بفواصل)',platforms:'المنصات وحالتها الحقيقية',
+  save:'حفظ الإعدادات',generate:'توليد جدول أسبوعي',pauseAll:'⏸ إيقاف شامل',resumeAll:'▶ استئناف الكل',
+  exportJson:'تصدير الجدول JSON لـ Muse',exportCsv:'تصدير الجدول CSV',queue:'قائمة الانتظار',
+  empty:'لا جدول بعد. فعّل ووافق ثم ولّد جدولًا أسبوعيًا بعد استيراد بيانات الموقع.',
+  statusScheduled:'مجدول',statusPublished:'منشور',statusFailed:'فاشل',statusPaused:'متوقف',statusRetry:'إعادة محاولة',
+  markPublished:'تسجيل منشور',markFailed:'تسجيل فاشل',retry:'إعادة محاولة',pause:'إيقاف',resume:'استئناف',
+  saved:'تم الحفظ ✅',generated:'تم توليد الجدول',needApproval:'فعّل ووافق أولًا',autoVia:'تلقائي',manualOnly:'غير تلقائي مجانًا'},
+ en:{navAuto:'Auto-posting',title:'🚀 Auto-posting & independent marketing',
+  honest:'⚠️ Honestly: this dashboard alone does not publish and does not run while the browser is closed. It builds a real schedule with correct Payhip links and exports it. Actual independent publishing happens via Muse scheduling for Instagram/Facebook, or official integrations needing a developer app and access secrets stored securely outside the repository — never keys here.',
+  settings:'Posting settings',enabled:'Enable auto-posting',approved:'I approve the initial posting settings (required before enabling)',
+  perDay:'Posts per day',noRepeat:'No-repeat window (days)',remarkEvery:'Re-market every N posts (0=off)',
+  days:'Posting days',times:'Posting times (HH:MM, comma separated)',platforms:'Platforms and their real status',
+  save:'Save settings',generate:'Generate weekly schedule',pauseAll:'⏸ Pause all',resumeAll:'▶ Resume all',
+  exportJson:'Export schedule JSON for Muse',exportCsv:'Export schedule CSV',queue:'Queue',
+  empty:'No schedule yet. Enable, approve, then generate a weekly schedule after importing site data.',
+  statusScheduled:'Scheduled',statusPublished:'Published',statusFailed:'Failed',statusPaused:'Paused',statusRetry:'Retry',
+  markPublished:'Mark published',markFailed:'Mark failed',retry:'Retry',pause:'Pause',resume:'Resume',
+  saved:'Saved ✅',generated:'Schedule generated',needApproval:'Enable and approve first',autoVia:'automatic',manualOnly:'not free-automatic'}
+};
+const p4=k=>(P4[lang]&&P4[lang][k])||P4.ar[k]||k;
+function applyP4Lang(){
+  document.querySelectorAll('[data-p4]').forEach(el=>{el.textContent=p4(el.dataset.p4);});
+  renderAutoPlatforms(); renderAutoQueue();
+}
+function renderAutoPlatforms(){
+  const box=$('autoPlatforms'); if(!box)return;
+  box.innerHTML=AUTO_PLATFORMS.map(a=>{
+    const checked=autoSettings.platforms.includes(a.key)?' checked':'';
+    const dis=a.auto?'':' disabled';
+    return '<label class="check"><input type="checkbox" data-auto-platform="'+a.key+'"'+checked+dis+'> <b>'+esc(a.name)+'</b> — '+
+      esc(lang==='ar'?a.viaAr:a.viaEn)+'</label>';}).join('');
+  const daysBox=$('autoDays');
+  if(daysBox){const names=lang==='ar'?['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت']:
+    ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    daysBox.innerHTML=names.map((n,d)=>'<label class="check"><input type="checkbox" data-auto-day="'+d+'"'+
+      (autoSettings.days.includes(d)?' checked':'')+'> '+n+'</label>').join('');}
+}
+function readAutoSettingsForm(){
+  autoSettings.enabled=$('autoEnabled').checked;
+  autoSettings.approved=$('autoApproved').checked;
+  autoSettings.perDay=Math.min(20,Math.max(1,parseInt($('autoPerDay').value)||2));
+  autoSettings.noRepeatDays=Math.max(0,parseInt($('autoNoRepeat').value)||0);
+  autoSettings.remarketingEvery=Math.max(0,parseInt($('autoRemarkEvery').value)||0);
+  autoSettings.times=$('autoTimes').value.split(',').map(s=>s.trim()).filter(s=>/^\d{1,2}:\d{2}$/.test(s));
+  if(!autoSettings.times.length)autoSettings.times=['10:00'];
+  autoSettings.days=[...document.querySelectorAll('[data-auto-day]:checked')].map(el=>+el.dataset.autoDay);
+  autoSettings.platforms=[...document.querySelectorAll('[data-auto-platform]:checked')].map(el=>el.dataset.autoPlatform);
+  autoSettings.lang=lang;
+  return autoSettings;
+}
+function fillAutoSettingsForm(){
+  if(!$('autoEnabled'))return;
+  $('autoEnabled').checked=!!autoSettings.enabled;
+  $('autoApproved').checked=!!autoSettings.approved;
+  $('autoPerDay').value=autoSettings.perDay;
+  $('autoNoRepeat').value=autoSettings.noRepeatDays;
+  $('autoRemarkEvery').value=autoSettings.remarketingEvery;
+  $('autoTimes').value=(autoSettings.times||[]).join(', ');
+  renderAutoPlatforms();
+}
+async function saveAutoState(){
+  await put('settings',{key:'autoSettings',value:autoSettings});
+  for(const q of autoQueue)await put('autoqueue',q);
+}
+function renderAutoQueue(){
+  const box=$('autoQueueList'); if(!box)return;
+  if(!autoQueue.length){box.innerHTML='<p class="hint">'+esc(p4('empty'))+'</p>';return;}
+  const st={scheduled:'statusScheduled',published:'statusPublished',failed:'statusFailed',paused:'statusPaused',retry:'statusRetry'};
+  box.innerHTML=autoQueue.slice().sort((a,b)=>String(a.when).localeCompare(String(b.when))).map(q=>
+    '<div class="item"><b>'+esc(q.title)+'</b><span class="small">'+esc(q.platform)+' • '+
+    esc(new Date(q.when).toLocaleString())+' • '+esc(p4(st[q.status]||q.status))+
+    ' • '+esc(q.category)+' • score '+q.score+(q.remarketing?' • ♻️':'')+'</span>'+
+    '<span class="small">'+esc(q.payhip)+'</span>'+
+    '<div class="row wrap">'+
+    '<button class="btn" data-auto-act="mark-published" data-auto-id="'+esc(q.id)+'">'+esc(p4('markPublished'))+'</button>'+
+    '<button class="btn" data-auto-act="mark-failed" data-auto-id="'+esc(q.id)+'">'+esc(p4('markFailed'))+'</button>'+
+    '<button class="btn" data-auto-act="retry" data-auto-id="'+esc(q.id)+'">'+esc(p4('retry'))+'</button>'+
+    '<button class="btn" data-auto-act="pause" data-auto-id="'+esc(q.id)+'">'+esc(p4('pause'))+'</button>'+
+    '<button class="btn" data-auto-act="resume" data-auto-id="'+esc(q.id)+'">'+esc(p4('resume'))+'</button>'+
+    '</div></div>').join('');
+  box.querySelectorAll('[data-auto-act]').forEach(b=>b.onclick=async()=>{
+    const r=applyAutoControl(autoQueue,b.dataset.autoAct,b.dataset.autoId,'',new Date());
+    autoQueue=r.queue; await saveAutoState(); renderAutoQueue();
+    await logEvent('auto-'+b.dataset.autoAct,b.dataset.autoId);});
+}
+async function initPhase4(){
+  try{autoQueue=await getAll('autoqueue');}catch(e){autoQueue=[];}
+  const all=await getAll('settings');
+  const s=all.find(x=>x.key==='autoSettings');
+  if(s&&s.value)autoSettings=Object.assign(defaultAutoSettings(),s.value);
+  fillAutoSettingsForm(); applyP4Lang();
+  $('saveAutoBtn').onclick=async()=>{readAutoSettingsForm();
+    const v=validateAutoSettings(autoSettings);
+    if(autoSettings.enabled&&!v.ok){toast(p4('needApproval')+': '+v.errors.join(', '));return;}
+    await saveAutoState(); await logEvent('auto-settings',JSON.stringify(autoSettings)); toast(p4('saved'));};
+  $('genAutoBtn').onclick=async()=>{readAutoSettingsForm();
+    const r=buildAutoSchedule(images,autoSettings,autoQueue,new Date(),settings.storeLink,
+      {sales,campaigns,posts});
+    if(!r.entries.length){toast(p4('needApproval')+(r.reason?': '+r.reason:''));return;}
+    const ids=new Set(autoQueue.map(q=>q.id));
+    autoQueue=autoQueue.concat(r.entries.filter(e=>!ids.has(e.id)));
+    await saveAutoState(); renderAutoQueue();
+    await logEvent('auto-schedule',r.entries.length+' entries');
+    toast(p4('generated')+': '+r.entries.length);};
+  $('pauseAutoBtn').onclick=async()=>{autoSettings.enabled=false;$('autoEnabled').checked=false;
+    autoQueue=applyAutoControl(autoQueue,'pause-all').queue;
+    await saveAutoState(); renderAutoQueue(); await logEvent('auto-pause-all','');};
+  $('resumeAutoBtn').onclick=async()=>{readAutoSettingsForm();
+    if(!autoSettings.approved){toast(p4('needApproval'));return;}
+    autoSettings.enabled=true;$('autoEnabled').checked=true;
+    autoQueue=applyAutoControl(autoQueue,'resume-all').queue;
+    await saveAutoState(); renderAutoQueue(); await logEvent('auto-resume-all','');};
+  $('exportAutoJsonBtn').onclick=()=>{readAutoSettingsForm();
+    exportJSON(autoQueueExport(autoQueue,autoSettings),'auto-queue-for-claude.json');
+    logEvent('export','auto queue json');};
+  $('exportAutoCsvBtn').onclick=()=>{downloadText(autoQueueCSV(autoQueue),'auto-queue.csv');
+    logEvent('export','auto queue csv');};
 }
